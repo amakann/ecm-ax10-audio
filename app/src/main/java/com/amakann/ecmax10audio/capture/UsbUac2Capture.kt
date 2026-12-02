@@ -13,15 +13,10 @@ import com.amakann.ecmax10audio.device.NegotiatedFormat
 import com.amakann.ecmax10audio.device.RecordingParams
 
 /**
- * Exclusive UAC2 capture path for 4ch AmbiX from ECM-AX10.
+ * Exclusive UAC2 capture for 4ch AmbiX via libusb isochronous IN.
  *
- * MVP status:
- * - Enumerates audio interfaces / endpoints and claims the interface when permitted.
- * - Parses basic UAC descriptors enough to log alt-setting hints.
- * - Full isochronous IN streaming (libusb/JNI) is stubbed — [open] throws
- *   [CaptureException.Unsupported] until the native iso stack lands.
- *
- * Architecture is intentionally ready: ring-buffer consumer API matches [AudioRecordCapture].
+ * Android's HAL USB path often only surfaces 2ch (binaural) in SPATIAL — this path
+ * claims the streaming interface and reads the real multi-channel ISO endpoint.
  */
 class UsbUac2Capture(
     private val usbManager: UsbManager,
@@ -31,8 +26,9 @@ class UsbUac2Capture(
     override val name: String = "UsbUac2"
 
     private var connection: UsbDeviceConnection? = null
-    private var claimedInterface: UsbInterface? = null
-    private var isoEndpoint: UsbEndpoint? = null
+    private var selected: StreamAlt? = null
+    private var channelCount: Int = 4
+    private var opened = false
 
     data class UacAltSettingHint(
         val interfaceId: Int,
@@ -40,6 +36,14 @@ class UsbUac2Capture(
         val endpointAddress: Int,
         val maxPacketSize: Int,
         val notes: String,
+    )
+
+    private data class StreamAlt(
+        val intf: UsbInterface,
+        val endpoint: UsbEndpoint,
+        val channels: Int,
+        val bytesPerSample: Int,
+        val sampleRateHz: Int,
     )
 
     fun probeDescriptors(): List<UacAltSettingHint> {
@@ -65,99 +69,158 @@ class UsbUac2Capture(
             }
         }
         Log.i(TAG, "UAC probe for ${device.deviceName}: ${hints.size} IN endpoint(s)")
-        hints.forEach { Log.i(TAG, "  iface=${it.interfaceId} alt=${it.alternateSetting} $it") }
+        hints.forEach { Log.i(TAG, "  $it") }
         return hints
-    }
-
-    /**
-     * Claims the streaming interface to detach kernel USB audio (exclusive access).
-     * Does not yet start isochronous transfers.
-     */
-    fun claimExclusive(): Boolean {
-        if (!usbManager.hasPermission(device)) {
-            throw CaptureException.OpenFailed("USB permission not granted for ${device.deviceName}")
-        }
-        val streaming = findStreamingInterface()
-            ?: throw CaptureException.OpenFailed("No USB audio streaming interface found")
-        val conn = usbManager.openDevice(device)
-            ?: throw CaptureException.OpenFailed("UsbManager.openDevice returned null")
-        val claimed = conn.claimInterface(streaming, true)
-        if (!claimed) {
-            conn.close()
-            throw CaptureException.DeviceBusy(
-                "Could not claim USB audio interface — is Camera / SAV Tool holding it?",
-            )
-        }
-        connection = conn
-        claimedInterface = streaming
-        isoEndpoint = (0 until streaming.endpointCount)
-            .map { streaming.getEndpoint(it) }
-            .firstOrNull {
-                it.direction == UsbConstants.USB_DIR_IN &&
-                    it.type == UsbConstants.USB_ENDPOINT_XFER_ISOC
-            }
-        Log.i(
-            TAG,
-            "Claimed iface=${streaming.id} isoEp=${isoEndpoint?.address} " +
-                "(isochronous transfer stack not yet implemented)",
-        )
-        return true
     }
 
     override fun open(params: RecordingParams): NegotiatedFormat {
         if (params.channelMode != ChannelMode.AMBISONIC) {
-            throw CaptureException.Unsupported(
-                "UsbUac2Capture is for Ambisonic 4ch; use AudioRecord for 2ch modes.",
+            throw CaptureException.Unsupported("UsbUac2Capture is for Ambisonic 4ch")
+        }
+        if (!usbManager.hasPermission(device)) {
+            throw CaptureException.OpenFailed("USB permission not granted")
+        }
+
+        val stream = selectBestAmbisonicAlt()
+            ?: throw CaptureException.OpenFailed(
+                "No isochronous audio IN alt-setting found for Ambisonic",
+            )
+        selected = stream
+        channelCount = stream.channels
+
+        val conn = usbManager.openDevice(device)
+            ?: throw CaptureException.OpenFailed("UsbManager.openDevice failed")
+        connection = conn
+
+        // Do not claim in Java — libusb claims after wrap_sys_device.
+        val fd = conn.fileDescriptor
+        if (fd < 0) {
+            close()
+            throw CaptureException.OpenFailed("Invalid USB file descriptor")
+        }
+
+        val rc = try {
+            Uac2Native.nativeStart(
+                fd = fd,
+                iface = stream.intf.id,
+                alt = stream.intf.alternateSetting,
+                endpoint = stream.endpoint.address,
+                maxPacket = stream.endpoint.maxPacketSize,
+                channels = stream.channels,
+                sampleRate = stream.sampleRateHz,
+                bytesPerSample = stream.bytesPerSample,
+            )
+        } catch (e: UnsatisfiedLinkError) {
+            close()
+            throw CaptureException.OpenFailed("Native UAC2 library missing", e)
+        }
+
+        if (rc != 0) {
+            close()
+            throw CaptureException.OpenFailed(
+                "UAC2 iso start failed (libusb $rc). Close Camera/SAV Tool and retry.",
             )
         }
-        probeDescriptors()
-        claimExclusive()
-        // Architecture is ready, but without JNI isochronous IN we cannot stream PCM yet.
-        releaseClaim()
-        throw CaptureException.Unsupported(
-            "Ambisonic UAC2 isochronous capture is not implemented yet. " +
-                "Interface claim/probe works; use Stereo/Binaural + WAV for recording on this build, " +
-                "or wait for the native iso transfer module.",
+
+        opened = true
+        return NegotiatedFormat(
+            sampleRateHz = stream.sampleRateHz,
+            channelCount = stream.channels,
+            encodingLabel = when (stream.bytesPerSample) {
+                4 -> "UAC2 float32 AmbiX"
+                3 -> "UAC2 PCM24 AmbiX"
+                else -> "UAC2 PCM16 AmbiX"
+            },
+            pcmEncoding = stream.bytesPerSample,
         )
     }
 
     override fun read(floatInterleaved: FloatArray): Int {
-        // Placeholder for future iso → float conversion into the shared ring buffer.
-        return 0
+        if (!opened) return 0
+        val maxFrames = floatInterleaved.size / channelCount
+        if (maxFrames <= 0) return 0
+        return Uac2Native.nativeRead(floatInterleaved, maxFrames)
     }
 
     override fun close() {
-        releaseClaim()
-    }
-
-    private fun releaseClaim() {
-        val conn = connection
-        val intf = claimedInterface
-        if (conn != null && intf != null) {
-            runCatching { conn.releaseInterface(intf) }
+        if (opened) {
+            runCatching { Uac2Native.nativeStop() }
+            opened = false
         }
-        runCatching { conn?.close() }
+        runCatching { connection?.close() }
         connection = null
-        claimedInterface = null
-        isoEndpoint = null
+        selected = null
     }
 
-    private fun findStreamingInterface(): UsbInterface? {
-        // Prefer audio streaming subclass (0x02); fall back to any audio class with ISO IN.
-        var fallback: UsbInterface? = null
+    /**
+     * Pick the richest ISO IN audio-streaming alt setting.
+     * Heuristic for AX10: largest maxPacket among subclass=2 ISO IN endpoints,
+     * inferring 4ch float/24/16 from packet size at 48 kHz HS (6 samples/µframe).
+     */
+    private fun selectBestAmbisonicAlt(): StreamAlt? {
+        var best: StreamAlt? = null
+        var bestScore = -1
+
         for (i in 0 until device.interfaceCount) {
             val intf = device.getInterface(i)
             if (intf.interfaceClass != UsbConstants.USB_CLASS_AUDIO) continue
-            val hasIsoIn = (0 until intf.endpointCount).any { idx ->
-                val ep = intf.getEndpoint(idx)
-                ep.direction == UsbConstants.USB_DIR_IN &&
-                    ep.type == UsbConstants.USB_ENDPOINT_XFER_ISOC
+            // AudioStreaming = 0x02; skip AudioControl (0x01)
+            if (intf.interfaceSubclass != 0x02 && intf.endpointCount == 0) continue
+
+            for (e in 0 until intf.endpointCount) {
+                val ep = intf.getEndpoint(e)
+                if (ep.direction != UsbConstants.USB_DIR_IN) continue
+                if (ep.type != UsbConstants.USB_ENDPOINT_XFER_ISOC) continue
+                if (intf.alternateSetting == 0) continue // alt0 is usually zero-bandwidth
+
+                val mps = ep.maxPacketSize and 0x7FF // strip HS multiplier bits if present
+                val inferred = inferFormat(mps) ?: continue
+                val (channels, bps) = inferred
+                // Prefer 4ch, then higher bit depth, then larger packet
+                val score = channels * 1_000_000 + bps * 10_000 + mps
+                if (score > bestScore) {
+                    bestScore = score
+                    best = StreamAlt(
+                        intf = intf,
+                        endpoint = ep,
+                        channels = channels,
+                        bytesPerSample = bps,
+                        sampleRateHz = EcmAx10Profile.NATIVE_SAMPLE_RATE_HZ,
+                    )
+                }
             }
-            if (!hasIsoIn) continue
-            if (intf.interfaceSubclass == 0x02) return intf
-            if (fallback == null) fallback = intf
         }
-        return fallback
+        Log.i(TAG, "Selected Ambisonic alt: $best (score=$bestScore)")
+        return best
+    }
+
+    /**
+     * At 48 kHz high-speed, 6 frames/microframe.
+     * packet ≈ 6 * channels * bytesPerSample (sometimes × transactions).
+     */
+    private fun inferFormat(maxPacket: Int): Pair<Int, Int>? {
+        val perMicro = 6
+        val candidates = listOf(
+            4 to 4, // float32
+            4 to 3, // pcm24
+            4 to 2, // pcm16
+            2 to 4,
+            2 to 3,
+            2 to 2,
+        )
+        // Exact or near match allowing HS mult (1..3 transactions)
+        for (mult in 1..3) {
+            for ((ch, bps) in candidates) {
+                val expect = perMicro * ch * bps * mult
+                if (maxPacket == expect || kotlin.math.abs(maxPacket - expect) <= bps) {
+                    return ch to bps
+                }
+            }
+        }
+        // Fallback: assume 4ch float if packet is large enough
+        if (maxPacket >= perMicro * 4 * 3) return 4 to 4
+        if (maxPacket >= perMicro * 4 * 2) return 4 to 2
+        return null
     }
 
     companion object {

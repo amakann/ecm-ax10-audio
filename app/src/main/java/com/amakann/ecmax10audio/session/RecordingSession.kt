@@ -123,7 +123,7 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
             c.usb == null -> "Plug in ECM-AX10 over USB-C / OTG"
             c.usb?.hasPermission == false -> "Tap Grant USB to allow access"
             c.params.channelMode == ChannelMode.AMBISONIC ->
-                "Set mic switch to SPATIAL for AmbiX (W Y Z X)"
+                "SPATIAL switch · exclusive USB AmbiX (W Y Z X). Close Camera/SAV Tool."
             c.params.channelMode == ChannelMode.BINAURAL ->
                 "Set mic switch to SPATIAL for binaural"
             c.params.channelMode == ChannelMode.STEREO ->

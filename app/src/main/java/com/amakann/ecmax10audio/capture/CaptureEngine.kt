@@ -32,13 +32,11 @@ class CaptureEngine(private val context: Context) {
     private val _negotiated = MutableStateFlow<NegotiatedFormat?>(null)
     val negotiated: StateFlow<NegotiatedFormat?> = _negotiated.asStateFlow()
 
-    /** Called on the capture thread with interleaved float PCM. */
     var onPcmFrames: ((FloatArray, Int, Int) -> Unit)? = null
 
     /**
-     * Opens capture for the selected mode.
-     * All modes (including Ambisonic 4ch) use AudioRecord + USB preferred device first.
-     * Exclusive UAC2 isochronous remains available for probe / future fallback.
+     * Ambisonic → exclusive UAC2 (libusb iso).
+     * Other modes → AudioRecord HAL.
      */
     fun open(
         params: RecordingParams,
@@ -47,29 +45,21 @@ class CaptureEngine(private val context: Context) {
     ): NegotiatedFormat {
         close()
 
-        if (params.channelMode == ChannelMode.AMBISONIC && usbDevice == null) {
-            throw CaptureException.OpenFailed("Connect ECM-AX10 over USB for Ambisonic capture")
-        }
-
-        val live = AudioRecordCapture(audioManager)
-        val fmt = try {
-            live.open(params)
-        } catch (halError: CaptureException) {
-            if (params.channelMode == ChannelMode.AMBISONIC && usbDevice != null) {
-                // Probe exclusive path for diagnostics, then rethrow HAL error with context.
-                runCatching {
-                    val hints = UsbUac2Capture(usbManager, usbDevice.device).probeDescriptors()
-                    Log.w(TAG, "HAL Ambisonic failed; UAC2 has ${hints.size} IN endpoint(s). Iso stub still pending.")
-                }
+        val live: CaptureSource = when (params.channelMode) {
+            ChannelMode.AMBISONIC -> {
+                val device = usbDevice?.device
+                    ?: throw CaptureException.OpenFailed("Connect ECM-AX10 for Ambisonic")
+                UsbUac2Capture(usbManager, device)
             }
-            throw halError
+            else -> AudioRecordCapture(audioManager)
         }
 
+        val fmt = live.open(params)
         if (params.channelMode == ChannelMode.AMBISONIC && fmt.channelCount < 4) {
             live.close()
             throw CaptureException.OpenFailed(
-                "Ambisonic opened with ${fmt.channelCount}ch — need 4ch AmbiX. " +
-                    "Set the mic switch to SPATIAL and retry.",
+                "Ambisonic path opened ${fmt.channelCount}ch — need 4ch AmbiX. " +
+                    "Set SPATIAL and retry.",
             )
         }
 
@@ -77,6 +67,7 @@ class CaptureEngine(private val context: Context) {
         meter = MeterAnalyzer(fmt.channelCount)
         _negotiated.value = fmt
         startPump(scope, fmt.channelCount)
+        Log.i(TAG, "Capture open via ${live.name}: $fmt")
         return fmt
     }
 
@@ -90,7 +81,11 @@ class CaptureEngine(private val context: Context) {
             val m = meter
             while (isActive) {
                 val frames = src.read(buf)
-                if (frames <= 0) continue
+                if (frames <= 0) {
+                    // Avoid busy-spin when USB iso is warming up
+                    kotlinx.coroutines.delay(2)
+                    continue
+                }
                 m?.processInterleavedFloat(buf, frames)
                 m?.peakDb()?.let { peaks ->
                     val out = FloatArray(4) { -60f }
