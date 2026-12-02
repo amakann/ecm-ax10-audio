@@ -235,17 +235,6 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun probeUsb() {
-        val usb = usbMonitor.device.value ?: run {
-            _status.value = "No USB audio device"
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            val hints = capture.probeUac2(usb)
-            _status.value = "USB OK · ${hints.size} audio endpoints"
-        }
-    }
-
     fun startRecording() {
         val params = _params.value
         val usb = usbMonitor.device.value

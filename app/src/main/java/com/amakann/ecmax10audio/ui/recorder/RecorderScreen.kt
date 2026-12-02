@@ -33,7 +33,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -64,7 +63,6 @@ fun RecorderScreen(session: RecordingSession) {
     RecorderContent(
         state = state,
         onRequestUsb = session::requestUsbPermission,
-        onProbe = session::probeUsb,
         onChannel = session::setChannelMode,
         onRecord = session::startRecording,
         onStop = session::stopRecording,
@@ -76,7 +74,6 @@ fun RecorderScreen(session: RecordingSession) {
 fun RecorderContent(
     state: RecorderUiState,
     onRequestUsb: () -> Unit,
-    onProbe: () -> Unit,
     onChannel: (ChannelMode) -> Unit,
     onRecord: () -> Unit,
     onStop: () -> Unit,
@@ -100,7 +97,7 @@ fun RecorderContent(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        StatusHeader(state, onRequestUsb, onProbe)
+        StatusHeader(state, onRequestUsb)
 
         LevelMeters(
             levelsDb = state.levels,
@@ -166,7 +163,6 @@ fun RecorderContent(
 private fun StatusHeader(
     state: RecorderUiState,
     onRequestUsb: () -> Unit,
-    onProbe: () -> Unit,
 ) {
     val usb = state.usb
     val connected = usb != null
@@ -284,13 +280,8 @@ private fun StatusHeader(
             state.hint?.let { InfoRow("Tip", it) }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (usb != null && !permitted) {
-                Button(onClick = onRequestUsb) { Text("Grant USB") }
-            }
-            if (usb != null) {
-                TextButton(onClick = onProbe) { Text("Check USB") }
-            }
+        if (usb != null && !permitted) {
+            Button(onClick = onRequestUsb) { Text("Grant USB") }
         }
     }
 }
