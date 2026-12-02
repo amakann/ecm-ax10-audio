@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sony ECM-AX10 (confirmed VID/PID on Windows host) -->
+    <usb-device
+        vendor-id="1356"
+        product-id="4143"
+        class="1" />
+    <!-- Any USB Audio Class device (fallback enumeration) -->
+    <usb-device class="1" />
+</resources>
