@@ -14,9 +14,6 @@ import com.amakann.ecmax10audio.device.RecordingParams
 
 /**
  * Exclusive UAC2 capture for 4ch AmbiX via libusb isochronous IN.
- *
- * Android's HAL USB path often only surfaces 2ch (binaural) in SPATIAL — this path
- * claims the streaming interface and reads the real multi-channel ISO endpoint.
  */
 class UsbUac2Capture(
     private val usbManager: UsbManager,
@@ -26,7 +23,6 @@ class UsbUac2Capture(
     override val name: String = "UsbUac2"
 
     private var connection: UsbDeviceConnection? = null
-    private var selected: StreamAlt? = null
     private var channelCount: Int = 4
     private var opened = false
 
@@ -43,7 +39,9 @@ class UsbUac2Capture(
         val endpoint: UsbEndpoint,
         val channels: Int,
         val bytesPerSample: Int,
+        val sampleFormat: Int,
         val sampleRateHz: Int,
+        val label: String,
     )
 
     fun probeDescriptors(): List<UacAltSettingHint> {
@@ -81,18 +79,19 @@ class UsbUac2Capture(
             throw CaptureException.OpenFailed("USB permission not granted")
         }
 
-        val stream = selectBestAmbisonicAlt()
-            ?: throw CaptureException.OpenFailed(
-                "No isochronous audio IN alt-setting found for Ambisonic",
-            )
-        selected = stream
-        channelCount = stream.channels
-
         val conn = usbManager.openDevice(device)
             ?: throw CaptureException.OpenFailed("UsbManager.openDevice failed")
         connection = conn
 
-        // Do not claim in Java — libusb claims after wrap_sys_device.
+        val stream = selectBestAmbisonicAlt(conn)
+            ?: run {
+                close()
+                throw CaptureException.OpenFailed(
+                    "No 4ch isochronous Ambisonic alt-setting found",
+                )
+            }
+        channelCount = stream.channels
+
         val fd = conn.fileDescriptor
         if (fd < 0) {
             close()
@@ -105,10 +104,11 @@ class UsbUac2Capture(
                 iface = stream.intf.id,
                 alt = stream.intf.alternateSetting,
                 endpoint = stream.endpoint.address,
-                maxPacket = stream.endpoint.maxPacketSize,
+                maxPacket = stream.endpoint.maxPacketSize.coerceAtLeast(stream.bytesPerSample * stream.channels),
                 channels = stream.channels,
                 sampleRate = stream.sampleRateHz,
                 bytesPerSample = stream.bytesPerSample,
+                sampleFormat = stream.sampleFormat,
             )
         } catch (e: UnsatisfiedLinkError) {
             close()
@@ -126,12 +126,8 @@ class UsbUac2Capture(
         return NegotiatedFormat(
             sampleRateHz = stream.sampleRateHz,
             channelCount = stream.channels,
-            encodingLabel = when (stream.bytesPerSample) {
-                4 -> "UAC2 float32 AmbiX"
-                3 -> "UAC2 PCM24 AmbiX"
-                else -> "UAC2 PCM16 AmbiX"
-            },
-            pcmEncoding = stream.bytesPerSample,
+            encodingLabel = stream.label,
+            pcmEncoding = stream.sampleFormat,
         )
     }
 
@@ -149,84 +145,117 @@ class UsbUac2Capture(
         }
         runCatching { connection?.close() }
         connection = null
-        selected = null
     }
 
-    /**
-     * Pick the richest ISO IN audio-streaming alt setting.
-     * Heuristic for AX10: largest maxPacket among subclass=2 ISO IN endpoints,
-     * inferring 4ch float/24/16 from packet size at 48 kHz HS (6 samples/µframe).
-     */
-    private fun selectBestAmbisonicAlt(): StreamAlt? {
+    private fun selectBestAmbisonicAlt(conn: UsbDeviceConnection): StreamAlt? {
+        val config = UacConfigParser.fetchConfigDescriptor(conn)
+        val parsed = config?.let { UacConfigParser.parseStreamingAlts(it) }.orEmpty()
+        val picked = UacConfigParser.pickAmbisonic(parsed)
+        if (picked != null) {
+            val intf = findInterface(picked.interfaceId, picked.alternateSetting)
+            val ep = intf?.let { findEndpoint(it, picked.endpointAddress) }
+            if (intf != null && ep != null) {
+                val fmt = when {
+                    picked.ieeeFloat -> Uac2Native.FORMAT_F32
+                    picked.bytesPerSample >= 4 -> Uac2Native.FORMAT_S32
+                    picked.bytesPerSample == 3 -> Uac2Native.FORMAT_S24
+                    else -> Uac2Native.FORMAT_S16
+                }
+                val label = when (fmt) {
+                    Uac2Native.FORMAT_F32 -> "UAC2 float32 AmbiX"
+                    Uac2Native.FORMAT_S32 -> "UAC2 PCM32 AmbiX"
+                    Uac2Native.FORMAT_S24 -> "UAC2 PCM24 AmbiX"
+                    else -> "UAC2 PCM16 AmbiX"
+                }
+                Log.i(TAG, "Using descriptor-picked alt: $picked → $label")
+                return StreamAlt(
+                    intf = intf,
+                    endpoint = ep,
+                    channels = picked.channels,
+                    bytesPerSample = picked.bytesPerSample,
+                    sampleFormat = fmt,
+                    sampleRateHz = picked.sampleRateHz,
+                    label = label,
+                )
+            }
+        }
+
+        // Fallback heuristic if descriptor parse failed
+        return selectByHeuristic()
+    }
+
+    private fun findInterface(id: Int, alt: Int): UsbInterface? {
+        for (i in 0 until device.interfaceCount) {
+            val intf = device.getInterface(i)
+            if (intf.id == id && intf.alternateSetting == alt) return intf
+        }
+        // Some stacks only expose one alt per id — match id only
+        for (i in 0 until device.interfaceCount) {
+            val intf = device.getInterface(i)
+            if (intf.id == id) return intf
+        }
+        return null
+    }
+
+    private fun findEndpoint(intf: UsbInterface, address: Int): UsbEndpoint? {
+        for (e in 0 until intf.endpointCount) {
+            val ep = intf.getEndpoint(e)
+            if (ep.address == address) return ep
+        }
+        return (0 until intf.endpointCount)
+            .map { intf.getEndpoint(it) }
+            .firstOrNull {
+                it.direction == UsbConstants.USB_DIR_IN &&
+                    it.type == UsbConstants.USB_ENDPOINT_XFER_ISOC
+            }
+    }
+
+    private fun selectByHeuristic(): StreamAlt? {
         var best: StreamAlt? = null
         var bestScore = -1
-
         for (i in 0 until device.interfaceCount) {
             val intf = device.getInterface(i)
             if (intf.interfaceClass != UsbConstants.USB_CLASS_AUDIO) continue
-            // AudioStreaming = 0x02; skip AudioControl (0x01)
-            if (intf.interfaceSubclass != 0x02 && intf.endpointCount == 0) continue
-
+            if (intf.alternateSetting == 0) continue
             for (e in 0 until intf.endpointCount) {
                 val ep = intf.getEndpoint(e)
                 if (ep.direction != UsbConstants.USB_DIR_IN) continue
                 if (ep.type != UsbConstants.USB_ENDPOINT_XFER_ISOC) continue
-                if (intf.alternateSetting == 0) continue // alt0 is usually zero-bandwidth
-
-                val mps = ep.maxPacketSize and 0x7FF // strip HS multiplier bits if present
-                val inferred = inferFormat(mps) ?: continue
-                val (channels, bps) = inferred
-                // Prefer 4ch, then higher bit depth, then larger packet
-                val score = channels * 1_000_000 + bps * 10_000 + mps
-                if (score > bestScore) {
-                    bestScore = score
-                    best = StreamAlt(
-                        intf = intf,
-                        endpoint = ep,
-                        channels = channels,
-                        bytesPerSample = bps,
-                        sampleRateHz = EcmAx10Profile.NATIVE_SAMPLE_RATE_HZ,
-                    )
+                val mps = ep.maxPacketSize
+                // Prefer packet sizes that match 4ch @ 48k HS (6 samples/µframe)
+                val candidates = listOf(
+                    Triple(4, 4, Uac2Native.FORMAT_F32),
+                    Triple(4, 4, Uac2Native.FORMAT_S32),
+                    Triple(4, 3, Uac2Native.FORMAT_S24),
+                    Triple(4, 2, Uac2Native.FORMAT_S16),
+                )
+                for ((ch, bps, fmt) in candidates) {
+                    val expect = 6 * ch * bps
+                    if (mps == expect || mps == expect * 2 || mps == expect * 3 ||
+                        kotlin.math.abs(mps - expect) <= bps
+                    ) {
+                        val score = ch * 1_000_000 + bps * 10_000 + mps
+                        if (score > bestScore) {
+                            bestScore = score
+                            best = StreamAlt(
+                                intf = intf,
+                                endpoint = ep,
+                                channels = ch,
+                                bytesPerSample = bps,
+                                sampleFormat = fmt,
+                                sampleRateHz = EcmAx10Profile.NATIVE_SAMPLE_RATE_HZ,
+                                label = "UAC2 heuristic ch=$ch bps=$bps",
+                            )
+                        }
+                    }
                 }
             }
         }
-        Log.i(TAG, "Selected Ambisonic alt: $best (score=$bestScore)")
+        Log.i(TAG, "Heuristic Ambisonic alt: $best score=$bestScore")
         return best
-    }
-
-    /**
-     * At 48 kHz high-speed, 6 frames/microframe.
-     * packet ≈ 6 * channels * bytesPerSample (sometimes × transactions).
-     */
-    private fun inferFormat(maxPacket: Int): Pair<Int, Int>? {
-        val perMicro = 6
-        val candidates = listOf(
-            4 to 4, // float32
-            4 to 3, // pcm24
-            4 to 2, // pcm16
-            2 to 4,
-            2 to 3,
-            2 to 2,
-        )
-        // Exact or near match allowing HS mult (1..3 transactions)
-        for (mult in 1..3) {
-            for ((ch, bps) in candidates) {
-                val expect = perMicro * ch * bps * mult
-                if (maxPacket == expect || kotlin.math.abs(maxPacket - expect) <= bps) {
-                    return ch to bps
-                }
-            }
-        }
-        // Fallback: assume 4ch float if packet is large enough
-        if (maxPacket >= perMicro * 4 * 3) return 4 to 4
-        if (maxPacket >= perMicro * 4 * 2) return 4 to 2
-        return null
     }
 
     companion object {
         private const val TAG = "UsbUac2Capture"
-
-        fun isLikelyAx10(device: UsbDevice): Boolean =
-            EcmAx10Profile.matches(device.vendorId, device.productId)
     }
 }

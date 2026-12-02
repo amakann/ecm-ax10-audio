@@ -16,7 +16,14 @@ namespace {
 
 constexpr int kNumTransfers = 16;
 constexpr int kPacketsPerTransfer = 8;
-constexpr int kRingFrames = 48000; // ~1s at 48k
+constexpr int kRingFrames = 48000;
+
+enum class SampleFormat : int {
+    S16 = 0,
+    S24 = 1,
+    S32 = 2,
+    F32 = 3,
+};
 
 struct CaptureState {
     libusb_context *ctx = nullptr;
@@ -28,11 +35,12 @@ struct CaptureState {
     int maxPacket = 0;
     int channels = 4;
     int sampleRate = 48000;
-    int bytesPerSample = 4; // 4=float32, 3=24le, 2=16le
+    int bytesPerSample = 4;
+    SampleFormat format = SampleFormat::F32;
     int iface = 0;
 
     std::mutex ringMu;
-    std::vector<float> ring; // interleaved
+    std::vector<float> ring;
     size_t ringWrite = 0;
     size_t ringRead = 0;
     size_t ringCount = 0;
@@ -51,7 +59,6 @@ void pushFrames(const float *interleaved, int frames) {
     std::lock_guard<std::mutex> lock(g.ringMu);
     for (int f = 0; f < frames; ++f) {
         if (g.ringCount >= kRingFrames) {
-            // drop oldest frame
             g.ringRead = (g.ringRead + 1) % kRingFrames;
             g.ringCount--;
         }
@@ -77,33 +84,45 @@ int popFrames(float *outInterleaved, int maxFrames) {
     return n;
 }
 
+inline float decodeSample(const uint8_t *s) {
+    switch (g.format) {
+        case SampleFormat::F32: {
+            float v;
+            std::memcpy(&v, s, 4);
+            return v;
+        }
+        case SampleFormat::S32: {
+            int32_t i;
+            std::memcpy(&i, s, 4);
+            return i / 2147483648.f;
+        }
+        case SampleFormat::S24: {
+            int32_t i = (s[2] << 16) | (s[1] << 8) | s[0];
+            if (i & 0x800000) i |= ~0xFFFFFF;
+            return i / 8388608.f;
+        }
+        case SampleFormat::S16:
+        default: {
+            int16_t i;
+            std::memcpy(&i, s, 2);
+            return i / 32768.f;
+        }
+    }
+}
+
 void decodePacket(const uint8_t *data, int len) {
     if (len <= 0 || g.channels <= 0) return;
     const int bps = g.bytesPerSample;
     const int frameBytes = bps * g.channels;
     if (frameBytes <= 0 || len < frameBytes) return;
+    // Ignore trailing pad bytes that aren't a full frame
     const int frames = len / frameBytes;
-    std::vector<float> tmp(frames * g.channels);
+    std::vector<float> tmp(static_cast<size_t>(frames) * g.channels);
 
     for (int f = 0; f < frames; ++f) {
         const uint8_t *p = data + f * frameBytes;
         for (int c = 0; c < g.channels; ++c) {
-            const uint8_t *s = p + c * bps;
-            float v = 0.f;
-            if (bps == 4) {
-                uint32_t u;
-                std::memcpy(&u, s, 4);
-                std::memcpy(&v, &u, 4); // IEEE float LE
-            } else if (bps == 3) {
-                int32_t i = (s[2] << 16) | (s[1] << 8) | s[0];
-                if (i & 0x800000) i |= ~0xFFFFFF;
-                v = i / 8388608.f;
-            } else { // 16
-                int16_t i;
-                std::memcpy(&i, s, 2);
-                v = i / 32768.f;
-            }
-            tmp[f * g.channels + c] = v;
+            tmp[static_cast<size_t>(f * g.channels + c)] = decodeSample(p + c * bps);
         }
     }
     pushFrames(tmp.data(), frames);
@@ -134,13 +153,13 @@ void LIBUSB_CALL isoCallback(libusb_transfer *xfr) {
 
 void eventLoop() {
     while (g.running.load()) {
-        timeval tv{0, 100000}; // 100ms
+        timeval tv{0, 50000};
         libusb_handle_events_timeout_completed(g.ctx, &tv, nullptr);
     }
 }
 
 int startCapture(int fd, int iface, int alt, int endpoint, int maxPacket,
-                 int channels, int sampleRate, int bytesPerSample) {
+                 int channels, int sampleRate, int bytesPerSample, int sampleFormat) {
     stopCaptureInternal();
 
     g.iface = iface;
@@ -149,13 +168,12 @@ int startCapture(int fd, int iface, int alt, int endpoint, int maxPacket,
     g.channels = channels;
     g.sampleRate = sampleRate;
     g.bytesPerSample = bytesPerSample;
+    g.format = static_cast<SampleFormat>(sampleFormat);
     g.ring.assign(static_cast<size_t>(kRingFrames) * channels, 0.f);
     g.ringWrite = g.ringRead = g.ringCount = 0;
 
     int rc = libusb_set_option(nullptr, LIBUSB_OPTION_NO_DEVICE_DISCOVERY);
-    if (rc != LIBUSB_SUCCESS && rc != LIBUSB_ERROR_NOT_SUPPORTED) {
-        LOGE("set_option NO_DEVICE_DISCOVERY: %s", libusb_strerror(static_cast<libusb_error>(rc)));
-    }
+    (void)rc;
     rc = libusb_init(&g.ctx);
     if (rc != 0) {
         LOGE("libusb_init: %s", libusb_strerror(static_cast<libusb_error>(rc)));
@@ -181,6 +199,29 @@ int startCapture(int fd, int iface, int alt, int endpoint, int maxPacket,
         return rc;
     }
 
+    // Best-effort UAC2 clock sample-rate set on common clock IDs 1..8
+    {
+        uint8_t rate[4] = {
+            static_cast<uint8_t>(sampleRate & 0xff),
+            static_cast<uint8_t>((sampleRate >> 8) & 0xff),
+            static_cast<uint8_t>((sampleRate >> 16) & 0xff),
+            static_cast<uint8_t>((sampleRate >> 24) & 0xff),
+        };
+        for (int clockId = 1; clockId <= 8; ++clockId) {
+            // class-specific, interface, host-to-device; SET_CUR; CS_SAM_FREQ << 8
+            const int wIndex = (clockId << 8) | 0; // AC interface often 0
+            libusb_control_transfer(
+                g.handle,
+                0x21,
+                0x01,
+                0x0100,
+                wIndex,
+                rate,
+                4,
+                100);
+        }
+    }
+
     rc = libusb_set_interface_alt_setting(g.handle, iface, alt);
     if (rc != 0) {
         LOGE("set_interface_alt_setting(%d,%d): %s", iface, alt,
@@ -196,7 +237,8 @@ int startCapture(int fd, int iface, int alt, int endpoint, int maxPacket,
     g.running = true;
     g.eventThread = std::thread(eventLoop);
 
-    const int bufLen = kPacketsPerTransfer * maxPacket;
+    const int packetLen = maxPacket > 0 ? maxPacket : (channels * bytesPerSample * 6);
+    const int bufLen = kPacketsPerTransfer * packetLen;
     for (int i = 0; i < kNumTransfers; ++i) {
         g.transferBufs[i].assign(bufLen, 0);
         g.transfers[i] = libusb_alloc_transfer(kPacketsPerTransfer);
@@ -215,7 +257,7 @@ int startCapture(int fd, int iface, int alt, int endpoint, int maxPacket,
             isoCallback,
             nullptr,
             1000);
-        libusb_set_iso_packet_lengths(g.transfers[i], maxPacket);
+        libusb_set_iso_packet_lengths(g.transfers[i], packetLen);
         rc = libusb_submit_transfer(g.transfers[i]);
         if (rc != 0) {
             LOGE("submit_transfer[%d]: %s", i, libusb_strerror(static_cast<libusb_error>(rc)));
@@ -224,8 +266,8 @@ int startCapture(int fd, int iface, int alt, int endpoint, int maxPacket,
         }
     }
 
-    LOGI("UAC2 capture started iface=%d alt=%d ep=0x%02x mps=%d ch=%d bps=%d rate=%d",
-         iface, alt, endpoint, maxPacket, channels, bytesPerSample, sampleRate);
+    LOGI("UAC2 start iface=%d alt=%d ep=0x%02x pkt=%d ch=%d bps=%d fmt=%d rate=%d",
+         iface, alt, endpoint, packetLen, channels, bytesPerSample, sampleFormat, sampleRate);
     return 0;
 }
 
@@ -251,6 +293,8 @@ void stopCaptureInternal() {
         g.transferBufs[i].clear();
     }
     if (g.handle) {
+        // Return streaming iface to alt 0 (zero bandwidth) before release
+        libusb_set_interface_alt_setting(g.handle, g.iface, 0);
         libusb_release_interface(g.handle, g.iface);
         libusb_close(g.handle);
         g.handle = nullptr;
@@ -274,8 +318,10 @@ Java_com_amakann_ecmax10audio_capture_Uac2Native_nativeStart(
     jint maxPacket,
     jint channels,
     jint sampleRate,
-    jint bytesPerSample) {
-    return startCapture(fd, iface, alt, endpoint, maxPacket, channels, sampleRate, bytesPerSample);
+    jint bytesPerSample,
+    jint sampleFormat) {
+    return startCapture(fd, iface, alt, endpoint, maxPacket, channels, sampleRate,
+                        bytesPerSample, sampleFormat);
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -285,11 +331,12 @@ Java_com_amakann_ecmax10audio_capture_Uac2Native_nativeRead(
     jfloatArray out,
     jint maxFrames) {
     const jsize len = env->GetArrayLength(out);
+    if (g.channels <= 0) return 0;
     if (maxFrames * g.channels > len) {
         maxFrames = len / g.channels;
     }
     if (maxFrames <= 0) return 0;
-    std::vector<float> tmp(maxFrames * g.channels);
+    std::vector<float> tmp(static_cast<size_t>(maxFrames) * g.channels);
     const int frames = popFrames(tmp.data(), maxFrames);
     if (frames > 0) {
         env->SetFloatArrayRegion(out, 0, frames * g.channels, tmp.data());

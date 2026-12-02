@@ -218,6 +218,7 @@ private fun StatusHeader(
                     text = when {
                         state.phase == SessionPhase.Recording -> "RECORDING"
                         state.phase == SessionPhase.Finalizing -> "SAVING"
+                        state.phase == SessionPhase.Monitoring -> "MONITOR"
                         connected && permitted -> "LIVE"
                         connected -> "USB LOCKED"
                         else -> "NO DEVICE"

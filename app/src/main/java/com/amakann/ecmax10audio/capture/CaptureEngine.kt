@@ -25,6 +25,7 @@ class CaptureEngine(private val context: Context) {
     private var source: CaptureSource? = null
     private var meter: MeterAnalyzer? = null
     private var captureJob: Job? = null
+    private var openParams: RecordingParams? = null
 
     private val _levels = MutableStateFlow(FloatArray(4) { -60f })
     val levels: StateFlow<FloatArray> = _levels.asStateFlow()
@@ -32,17 +33,19 @@ class CaptureEngine(private val context: Context) {
     private val _negotiated = MutableStateFlow<NegotiatedFormat?>(null)
     val negotiated: StateFlow<NegotiatedFormat?> = _negotiated.asStateFlow()
 
+    val isOpen: Boolean get() = source != null
+
     var onPcmFrames: ((FloatArray, Int, Int) -> Unit)? = null
 
-    /**
-     * Ambisonic → exclusive UAC2 (libusb iso).
-     * Other modes → AudioRecord HAL.
-     */
     fun open(
         params: RecordingParams,
         usbDevice: ConnectedUsbAudioDevice?,
         scope: CoroutineScope,
     ): NegotiatedFormat {
+        // Reuse existing stream if same mode already open (monitor → record)
+        if (source != null && openParams?.channelMode == params.channelMode && _negotiated.value != null) {
+            return _negotiated.value!!
+        }
         close()
 
         val live: CaptureSource = when (params.channelMode) {
@@ -58,12 +61,12 @@ class CaptureEngine(private val context: Context) {
         if (params.channelMode == ChannelMode.AMBISONIC && fmt.channelCount < 4) {
             live.close()
             throw CaptureException.OpenFailed(
-                "Ambisonic path opened ${fmt.channelCount}ch — need 4ch AmbiX. " +
-                    "Set SPATIAL and retry.",
+                "Ambisonic path opened ${fmt.channelCount}ch — need 4ch AmbiX.",
             )
         }
 
         source = live
+        openParams = params
         meter = MeterAnalyzer(fmt.channelCount)
         _negotiated.value = fmt
         startPump(scope, fmt.channelCount)
@@ -82,7 +85,6 @@ class CaptureEngine(private val context: Context) {
             while (isActive) {
                 val frames = src.read(buf)
                 if (frames <= 0) {
-                    // Avoid busy-spin when USB iso is warming up
                     kotlinx.coroutines.delay(2)
                     continue
                 }
@@ -103,6 +105,7 @@ class CaptureEngine(private val context: Context) {
         onPcmFrames = null
         runCatching { source?.close() }
         source = null
+        openParams = null
         meter = null
         _levels.value = FloatArray(4) { -60f }
         _negotiated.value = null

@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -34,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 enum class SessionPhase {
     Idle,
+    Monitoring,
     Armed,
     Recording,
     Finalizing,
@@ -62,7 +64,6 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
     private val store = RecordingStore(app)
 
     private val _phase = MutableStateFlow(SessionPhase.Idle)
-    // Fixed write recipe: WAV @ device native rate, negotiated/default bit depth.
     private val _params = MutableStateFlow(
         RecordingParams(
             channelMode = ChannelMode.AMBISONIC,
@@ -78,6 +79,7 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
     private val encoderRef = AtomicReference<AudioEncoder?>(null)
 
     private var timerJob: Job? = null
+    private var monitorJob: Job? = null
 
     private val aacSupported = EncoderFactory.isAacAvailable()
     private val opusSupported = EncoderFactory.isOpusAvailable()
@@ -125,7 +127,8 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
         )
         val canRecord = validation.valid &&
             c.phase != SessionPhase.Recording &&
-            c.phase != SessionPhase.Finalizing
+            c.phase != SessionPhase.Finalizing &&
+            c.phase != SessionPhase.Armed
 
         val hint = when {
             c.usb == null -> "Plug in ECM-AX10 over USB-C / OTG"
@@ -158,6 +161,56 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
 
     init {
         usbMonitor.start()
+        // Live meters whenever USB is ready and we're not recording
+        monitorJob = viewModelScope.launch {
+            combine(usbMonitor.device, _params, _phase) { usb, params, phase ->
+                Triple(usb, params, phase)
+            }
+                .distinctUntilChanged()
+                .collect { (usb, params, phase) ->
+                    if (phase == SessionPhase.Recording ||
+                        phase == SessionPhase.Armed ||
+                        phase == SessionPhase.Finalizing
+                    ) {
+                        return@collect
+                    }
+                    ensureMonitoring(usb, params)
+                }
+        }
+    }
+
+    private suspend fun ensureMonitoring(
+        usb: ConnectedUsbAudioDevice?,
+        params: RecordingParams,
+    ) {
+        if (usb == null || !usb.hasPermission) {
+            if (_phase.value == SessionPhase.Monitoring) {
+                withContext(Dispatchers.IO) { capture.close() }
+                _phase.value = SessionPhase.Idle
+                _negotiated.value = null
+                _status.value = if (usb == null) "No device" else "USB permission needed"
+            }
+            return
+        }
+        try {
+            val fmt = withContext(Dispatchers.IO) {
+                capture.open(params, usb, viewModelScope)
+            }
+            capture.onPcmFrames = null // meter only
+            _negotiated.value =
+                "${fmt.sampleRateHz / 1000} kHz · ${fmt.channelCount} ch · ${fmt.encodingLabel}"
+            _phase.value = SessionPhase.Monitoring
+            if (_status.value == "Ready" || _status.value.startsWith("No ") ||
+                _status.value.contains("permission") || _status.value == "Saved" ||
+                _status.value == "Stopped" || _status.value.startsWith("Monitor")
+            ) {
+                _status.value = "Monitoring"
+            }
+        } catch (e: Exception) {
+            _phase.value = SessionPhase.Idle
+            _status.value = e.message ?: "Monitor failed"
+            _negotiated.value = null
+        }
     }
 
     fun requestUsbPermission() {
@@ -166,13 +219,19 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
     }
 
     fun setChannelMode(mode: ChannelMode) {
-        _params.update {
-            it.copy(
-                channelMode = mode,
-                format = OutputFormat.WAV,
-                bitDepth = BitDepthOption.DEFAULT,
-                sampleRate = SampleRateOption.DEFAULT,
-            )
+        // Restart monitor with new mode
+        viewModelScope.launch {
+            if (_phase.value == SessionPhase.Monitoring || _phase.value == SessionPhase.Idle) {
+                withContext(Dispatchers.IO) { capture.close() }
+            }
+            _params.update {
+                it.copy(
+                    channelMode = mode,
+                    format = OutputFormat.WAV,
+                    bitDepth = BitDepthOption.DEFAULT,
+                    sampleRate = SampleRateOption.DEFAULT,
+                )
+            }
         }
     }
 
@@ -210,6 +269,7 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
                 RecordingForegroundService.start(getApplication())
 
                 val fmt = withContext(Dispatchers.IO) {
+                    // Reuses monitor stream when already open for same mode
                     capture.open(params, usb, viewModelScope)
                 }
                 _negotiated.value =
@@ -222,7 +282,13 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
                     sampleRateHz = fmt.sampleRateHz,
                     channelCount = fmt.channelCount,
                     channelMode = params.channelMode,
-                    bitDepth = params.bitDepth,
+                    bitDepth = if (params.bitDepth == BitDepthOption.DEFAULT &&
+                        fmt.encodingLabel.contains("float", ignoreCase = true)
+                    ) {
+                        BitDepthOption.BIT_32
+                    } else {
+                        params.bitDepth
+                    },
                 )
                 encoderRef.set(encoder)
 
@@ -245,10 +311,13 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
                 RecordingForegroundService.stop(getApplication())
                 _phase.value = SessionPhase.Idle
                 _status.value = e.message ?: "Capture failed"
+                // Try to restore monitoring
+                ensureMonitoring(usbMonitor.device.value, _params.value)
             } catch (e: Exception) {
                 RecordingForegroundService.stop(getApplication())
                 _phase.value = SessionPhase.Idle
                 _status.value = e.message ?: "Failed to start"
+                ensureMonitoring(usbMonitor.device.value, _params.value)
             }
         }
     }
@@ -260,7 +329,6 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
             _status.value = "Saving…"
             timerJob?.cancel()
             capture.onPcmFrames = null
-            withContext(Dispatchers.IO) { capture.close() }
 
             val encoder = encoderRef.getAndSet(null)
             val saved = withContext(Dispatchers.IO) {
@@ -283,12 +351,15 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
 
             RecordingForegroundService.stop(getApplication())
             _lastSaved.value = saved
-            _phase.value = SessionPhase.Idle
             _status.value = if (saved != null) "Saved" else "Stopped"
+            // Keep capture open for live meters
+            _phase.value = SessionPhase.Idle
+            ensureMonitoring(usbMonitor.device.value, _params.value)
         }
     }
 
     override fun onCleared() {
+        monitorJob?.cancel()
         timerJob?.cancel()
         capture.close()
         usbMonitor.stop()
