@@ -3,6 +3,7 @@ package com.amakann.ecmax10audio.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,8 +22,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.amakann.ecmax10audio.device.ChannelMode
+import com.amakann.ecmax10audio.ui.theme.ClipRed
+import com.amakann.ecmax10audio.ui.theme.SignalTeal
+import com.amakann.ecmax10audio.ui.theme.SignalTealDeep
 import kotlin.math.max
 
 @Composable
@@ -36,17 +41,21 @@ fun LevelMeters(
         ChannelMode.MONO -> listOf("M")
         else -> listOf("L", "R")
     }
-    val count = labels.size
 
     Row(
-        modifier = modifier.fillMaxWidth().height(140.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(168.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        for (i in 0 until count) {
-            val db = levelsDb.getOrElse(i) { -60f }
+        labels.forEachIndexed { i, label ->
             MeterBar(
-                label = labels[i],
-                levelDb = db,
+                label = label,
+                levelDb = levelsDb.getOrElse(i) { -60f },
                 modifier = Modifier.weight(1f).fillMaxHeight(),
             )
         }
@@ -60,30 +69,31 @@ private fun MeterBar(
     modifier: Modifier = Modifier,
 ) {
     val norm = ((levelDb + 60f) / 60f).coerceIn(0f, 1f)
-    val animated by animateFloatAsState(norm, animationSpec = tween(80), label = "meter")
+    val animated by animateFloatAsState(norm, animationSpec = tween(90), label = "meter")
     val clip = levelDb > -1f
 
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)),
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f)),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(max(0.02f, animated))
+                    .fillMaxHeight(max(0.03f, animated))
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                if (clip) Color(0xFFC23B3B) else Color(0xFF1FA6A0),
-                                Color(0xFF0E7C78),
+                                if (clip) ClipRed else SignalTeal,
+                                SignalTealDeep,
                             ),
                         ),
                     ),
@@ -92,7 +102,13 @@ private fun MeterBar(
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(top = 6.dp),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = if (levelDb <= -59.5f) "—" else "%.0f".format(levelDb),
+            style = MaterialTheme.typography.labelMedium,
+            fontFamily = FontFamily.Monospace,
+            color = if (clip) ClipRed else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

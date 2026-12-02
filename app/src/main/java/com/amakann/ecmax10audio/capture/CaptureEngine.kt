@@ -3,6 +3,7 @@ package com.amakann.ecmax10audio.capture
 import android.content.Context
 import android.hardware.usb.UsbManager
 import android.media.AudioManager
+import android.util.Log
 import com.amakann.ecmax10audio.device.ChannelMode
 import com.amakann.ecmax10audio.device.ConnectedUsbAudioDevice
 import com.amakann.ecmax10audio.device.NegotiatedFormat
@@ -36,8 +37,8 @@ class CaptureEngine(private val context: Context) {
 
     /**
      * Opens capture for the selected mode.
-     * Ambisonic uses UsbUac2 (throws Unsupported until iso lands).
-     * Other modes use AudioRecord (working end-to-end).
+     * All modes (including Ambisonic 4ch) use AudioRecord + USB preferred device first.
+     * Exclusive UAC2 isochronous remains available for probe / future fallback.
      */
     fun open(
         params: RecordingParams,
@@ -46,21 +47,32 @@ class CaptureEngine(private val context: Context) {
     ): NegotiatedFormat {
         close()
 
-        val live: CaptureSource = when (params.channelMode) {
-            ChannelMode.AMBISONIC -> {
-                val device = usbDevice?.device
-                    ?: throw CaptureException.OpenFailed("No USB device for Ambisonic capture")
-                UsbUac2Capture(usbManager, device)
-            }
-            else -> {
-                AudioRecordCapture.findUsbAudioInputs(
-                    audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS),
-                )
-                AudioRecordCapture()
-            }
+        if (params.channelMode == ChannelMode.AMBISONIC && usbDevice == null) {
+            throw CaptureException.OpenFailed("Connect ECM-AX10 over USB for Ambisonic capture")
         }
 
-        val fmt = live.open(params)
+        val live = AudioRecordCapture(audioManager)
+        val fmt = try {
+            live.open(params)
+        } catch (halError: CaptureException) {
+            if (params.channelMode == ChannelMode.AMBISONIC && usbDevice != null) {
+                // Probe exclusive path for diagnostics, then rethrow HAL error with context.
+                runCatching {
+                    val hints = UsbUac2Capture(usbManager, usbDevice.device).probeDescriptors()
+                    Log.w(TAG, "HAL Ambisonic failed; UAC2 has ${hints.size} IN endpoint(s). Iso stub still pending.")
+                }
+            }
+            throw halError
+        }
+
+        if (params.channelMode == ChannelMode.AMBISONIC && fmt.channelCount < 4) {
+            live.close()
+            throw CaptureException.OpenFailed(
+                "Ambisonic opened with ${fmt.channelCount}ch — need 4ch AmbiX. " +
+                    "Set the mic switch to SPATIAL and retry.",
+            )
+        }
+
         source = live
         meter = MeterAnalyzer(fmt.channelCount)
         _negotiated.value = fmt
@@ -99,5 +111,9 @@ class CaptureEngine(private val context: Context) {
         meter = null
         _levels.value = FloatArray(4) { -60f }
         _negotiated.value = null
+    }
+
+    companion object {
+        private const val TAG = "CaptureEngine"
     }
 }

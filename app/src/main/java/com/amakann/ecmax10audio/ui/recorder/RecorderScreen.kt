@@ -1,10 +1,13 @@
 package com.amakann.ecmax10audio.ui.recorder
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,28 +16,34 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Usb
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amakann.ecmax10audio.device.BitDepthOption
@@ -46,6 +55,8 @@ import com.amakann.ecmax10audio.session.RecorderUiState
 import com.amakann.ecmax10audio.session.RecordingSession
 import com.amakann.ecmax10audio.session.SessionPhase
 import com.amakann.ecmax10audio.ui.components.LevelMeters
+import com.amakann.ecmax10audio.ui.theme.ClipRed
+import com.amakann.ecmax10audio.ui.theme.SignalTeal
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -83,7 +94,7 @@ fun RecorderContent(
         listOf(
             MaterialTheme.colorScheme.background,
             MaterialTheme.colorScheme.surface,
-            Color(0xFFB7C9D4).copy(alpha = 0.35f),
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         ),
     )
 
@@ -91,100 +102,83 @@ fun RecorderContent(
         modifier = Modifier
             .fillMaxSize()
             .background(bg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 22.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        Text(
-            text = "ECM-AX10",
-            style = MaterialTheme.typography.displayLarge,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = "Audio-only field recorder",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
-        )
+        // Brand
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "ECM-AX10",
+                style = MaterialTheme.typography.displayLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+                text = "Audio-only field recorder",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
-        DeviceStrip(state, onRequestUsb, onProbe)
+        DeviceCard(state, onRequestUsb, onProbe)
 
         LevelMeters(
             levelsDb = state.levels,
             channelMode = state.params.channelMode,
         )
 
-        Text(
-            text = formatElapsed(state.elapsedMs),
-            style = MaterialTheme.typography.headlineMedium,
-            fontFamily = FontFamily.Monospace,
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        )
-
-        Row(
+        // Transport
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (recording) {
-                Button(onClick = onStop) {
-                    Icon(Icons.Default.Stop, contentDescription = null)
-                    Spacer(Modifier.padding(4.dp))
-                    Text("Stop")
-                }
-            } else {
-                Button(onClick = onRecord, enabled = state.canRecord) {
-                    Icon(Icons.Default.FiberManualRecord, contentDescription = null, tint = Color(0xFFC23B3B))
-                    Spacer(Modifier.padding(4.dp))
-                    Text("Record")
-                }
-            }
-        }
-
-        Text(text = state.statusMessage, style = MaterialTheme.typography.labelLarge)
-        state.negotiatedLabel?.let {
-            Text(text = "Negotiated: $it", style = MaterialTheme.typography.bodyLarge)
-        }
-        state.validationMessage?.let {
-            Text(text = it, color = MaterialTheme.colorScheme.error)
-        }
-        AnimatedVisibility(visible = state.params.channelMode == ChannelMode.AMBISONIC, enter = fadeIn(), exit = fadeOut()) {
             Text(
-                text = state.ambisonicStubNote.orEmpty(),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
+                text = formatElapsed(state.elapsedMs),
+                style = MaterialTheme.typography.headlineMedium,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onBackground,
             )
+            RecordButton(
+                recording = recording,
+                enabled = recording || state.canRecord,
+                onClick = if (recording) onStop else onRecord,
+            )
+            StatusLine(state)
         }
 
-        PickerSection(title = "Channel") {
+        SettingsBlock(title = "CHANNEL") {
             ChannelMode.entries.forEach { mode ->
-                FilterChip(
+                ChoiceChip(
+                    label = shortChannelLabel(mode),
                     selected = state.params.channelMode == mode,
                     onClick = { onChannel(mode) },
-                    label = { Text(mode.label) },
                 )
             }
         }
 
-        PickerSection(title = "Bit depth") {
+        SettingsBlock(title = "BIT DEPTH") {
             BitDepthOption.entries.forEach { depth ->
-                FilterChip(
+                ChoiceChip(
+                    label = shortBitLabel(depth),
                     selected = state.params.bitDepth == depth,
                     onClick = { onBitDepth(depth) },
-                    label = { Text(depth.label) },
                 )
             }
         }
 
         val rates = FormatValidator.allowedSampleRates(
-            state.usb?.supportedSampleRatesHz
-                ?: listOf(48_000),
+            state.usb?.supportedSampleRatesHz ?: listOf(48_000),
         )
-        PickerSection(title = "Sample rate (device-supported only)") {
+        SettingsBlock(title = "SAMPLE RATE") {
             rates.forEach { rate ->
-                FilterChip(
+                ChoiceChip(
+                    label = rate.label,
                     selected = state.params.sampleRate == rate,
                     onClick = { onSampleRate(rate) },
-                    label = { Text(rate.label) },
                 )
             }
         }
@@ -197,77 +191,206 @@ fun RecorderContent(
                     else -> true
                 }
             }
-        PickerSection(title = "Format") {
+        SettingsBlock(title = "FORMAT") {
             formats.forEach { format ->
-                FilterChip(
+                ChoiceChip(
+                    label = format.label,
                     selected = state.params.format == format,
                     onClick = { onFormat(format) },
-                    label = { Text(format.label) },
                 )
             }
         }
 
-        state.lastSavedPath?.let {
-            Text(text = "Last file", style = MaterialTheme.typography.titleLarge)
-            Text(text = it, style = MaterialTheme.typography.bodyLarge)
+        state.lastSavedPath?.let { path ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "LAST FILE",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = path.substringAfterLast('/').ifEmpty { path },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(12.dp))
     }
 }
 
 @Composable
-private fun DeviceStrip(
+private fun DeviceCard(
     state: RecorderUiState,
     onRequestUsb: () -> Unit,
     onProbe: () -> Unit,
 ) {
+    val connected = state.usb != null
+    val shape = RoundedCornerShape(18.dp)
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), shape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Default.Usb, contentDescription = null)
-            val usb = state.usb
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(if (connected) SignalTeal else ClipRed),
+            )
+            Icon(
+                Icons.Default.Usb,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = state.usb?.displayName ?: "No microphone",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = when {
+                        state.usb == null -> "Waiting for USB"
+                        !state.usb!!.hasPermission -> "USB permission needed"
+                        else -> "%04X:%04X".format(state.usb!!.vendorId, state.usb!!.productId)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
+
+        state.hint?.let {
             Text(
-                text = when {
-                    usb == null -> "No USB audio device"
-                    !usb.hasPermission -> "${usb.displayName} — permission needed"
-                    else -> "${usb.displayName}  (${"%04X".format(usb.vendorId)}:${"%04X".format(usb.productId)})"
-                },
-                style = MaterialTheme.typography.titleLarge,
+                text = it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.usb != null && state.usb?.hasPermission == false) {
                 Button(onClick = onRequestUsb) { Text("Grant USB") }
             }
             if (state.usb != null) {
-                OutlinedButton(onClick = onProbe) { Text("Probe UAC") }
+                TextButton(onClick = onProbe) { Text("Check USB") }
             }
-            AssistChip(
-                onClick = {},
-                label = {
-                    Text(
-                        if (state.usb?.isEcmAx10 == true) "AX10 profile"
-                        else "Generic USB audio",
-                    )
-                },
+        }
+    }
+}
+
+@Composable
+private fun RecordButton(
+    recording: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (recording) 1.04f else 1f,
+        animationSpec = tween(180),
+        label = "recScale",
+    )
+    val container by animateColorAsState(
+        targetValue = when {
+            recording -> ClipRed
+            enabled -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        },
+        label = "recColor",
+    )
+    val content = if (recording || enabled) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .scale(scale)
+            .height(58.dp)
+            .fillMaxWidth(0.72f),
+        shape = RoundedCornerShape(29.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = container,
+            contentColor = content,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+    ) {
+        if (recording) {
+            Icon(Icons.Default.Stop, contentDescription = null)
+            Spacer(Modifier.size(8.dp))
+            Text("Stop", style = MaterialTheme.typography.titleLarge)
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(if (enabled) ClipRed else MaterialTheme.colorScheme.onSurfaceVariant),
+            )
+            Spacer(Modifier.size(10.dp))
+            Text("Record", style = MaterialTheme.typography.titleLarge)
+        }
+    }
+}
+
+@Composable
+private fun StatusLine(state: RecorderUiState) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = state.statusMessage,
+            style = MaterialTheme.typography.labelLarge,
+            color = when {
+                state.phase == SessionPhase.Recording -> ClipRed
+                state.validationMessage != null -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+        state.negotiatedLabel?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Text(
-            text = "Hardware tip: set SPATIAL for Ambisonic/Binaural, STEREO for conventional stereo.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-        )
+        state.validationMessage?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PickerSection(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text = title, style = MaterialTheme.typography.titleLarge)
+private fun SettingsBlock(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -275,6 +398,63 @@ private fun PickerSection(title: String, content: @Composable () -> Unit) {
             content()
         }
     }
+}
+
+@Composable
+private fun ChoiceChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        label = "chipBg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+        },
+        label = "chipBorder",
+    )
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(bg)
+            .border(1.5.dp, border, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+        )
+    }
+}
+
+private fun shortChannelLabel(mode: ChannelMode): String = when (mode) {
+    ChannelMode.AMBISONIC -> "Ambisonic"
+    ChannelMode.BINAURAL -> "Binaural"
+    ChannelMode.STEREO -> "Stereo"
+    ChannelMode.MONO -> "Mono"
+}
+
+private fun shortBitLabel(depth: BitDepthOption): String = when (depth) {
+    BitDepthOption.DEFAULT -> "Default"
+    BitDepthOption.BIT_16 -> "16-bit"
+    BitDepthOption.BIT_24 -> "24-bit"
+    BitDepthOption.BIT_32 -> "32-float"
 }
 
 private fun formatElapsed(ms: Long): String {

@@ -45,15 +45,14 @@ data class RecorderUiState(
     val usb: ConnectedUsbAudioDevice? = null,
     val levels: FloatArray = FloatArray(4) { -60f },
     val elapsedMs: Long = 0L,
-    val statusMessage: String = "Idle",
+    val statusMessage: String = "Ready",
     val lastSavedPath: String? = null,
     val validationMessage: String? = null,
     val canRecord: Boolean = false,
     val negotiatedLabel: String? = null,
     val aacSupported: Boolean = true,
     val opusSupported: Boolean = true,
-    val ambisonicStubNote: String? =
-        "Ambisonic UAC2: descriptor probe + interface claim implemented; isochronous capture still stubbed. Use Stereo/Binaural for recording.",
+    val hint: String? = null,
 )
 
 class RecordingSession(app: Application) : AndroidViewModel(app) {
@@ -65,7 +64,7 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
     private val _phase = MutableStateFlow(SessionPhase.Idle)
     private val _params = MutableStateFlow(RecordingParams())
     private val _elapsedMs = MutableStateFlow(0L)
-    private val _status = MutableStateFlow("Idle")
+    private val _status = MutableStateFlow("Ready")
     private val _lastSaved = MutableStateFlow<String?>(null)
     private val _negotiated = MutableStateFlow<String?>(null)
     private val encoderRef = AtomicReference<AudioEncoder?>(null)
@@ -118,8 +117,19 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
         )
         val canRecord = validation.valid &&
             c.phase != SessionPhase.Recording &&
-            c.phase != SessionPhase.Finalizing &&
-            c.params.channelMode != ChannelMode.AMBISONIC
+            c.phase != SessionPhase.Finalizing
+
+        val hint = when {
+            c.usb == null -> "Plug in ECM-AX10 over USB-C / OTG"
+            c.usb?.hasPermission == false -> "Tap Grant USB to allow access"
+            c.params.channelMode == ChannelMode.AMBISONIC ->
+                "Set mic switch to SPATIAL for AmbiX (W Y Z X)"
+            c.params.channelMode == ChannelMode.BINAURAL ->
+                "Set mic switch to SPATIAL for binaural"
+            c.params.channelMode == ChannelMode.STEREO ->
+                "Set mic switch to STEREO"
+            else -> null
+        }
 
         RecorderUiState(
             phase = c.phase,
@@ -134,6 +144,7 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
             negotiatedLabel = m.negotiated,
             aacSupported = aacSupported,
             opusSupported = opusSupported,
+            hint = hint,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, RecorderUiState())
 
@@ -173,7 +184,7 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             val hints = capture.probeUac2(usb)
-            _status.value = "UAC probe: ${hints.size} IN endpoint(s) on ${usb.displayName}"
+            _status.value = "USB OK · ${hints.size} audio endpoints"
         }
     }
 
@@ -192,23 +203,18 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
             _status.value = validation.message ?: "Invalid settings"
             return
         }
-        if (params.channelMode == ChannelMode.AMBISONIC) {
-            _status.value =
-                "Ambisonic capture not ready — UAC2 iso stub. Switch to Stereo/Binaural."
-            return
-        }
 
         viewModelScope.launch {
             try {
                 _phase.value = SessionPhase.Armed
-                _status.value = "Opening capture…"
+                _status.value = "Starting…"
                 RecordingForegroundService.start(getApplication())
 
                 val fmt = withContext(Dispatchers.IO) {
                     capture.open(params, usb, viewModelScope)
                 }
                 _negotiated.value =
-                    "${fmt.sampleRateHz} Hz · ${fmt.channelCount}ch · ${fmt.encodingLabel}"
+                    "${fmt.sampleRateHz / 1000} kHz · ${fmt.channelCount} ch · ${fmt.encodingLabel}"
 
                 val temp = store.createTempFile(params.channelMode, params.format)
                 val encoder = EncoderFactory.create(
@@ -236,10 +242,10 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
                         delay(200)
                     }
                 }
-            } catch (e: CaptureException.Unsupported) {
+            } catch (e: CaptureException) {
                 RecordingForegroundService.stop(getApplication())
                 _phase.value = SessionPhase.Idle
-                _status.value = e.message ?: "Unsupported capture path"
+                _status.value = e.message ?: "Capture failed"
             } catch (e: Exception) {
                 RecordingForegroundService.stop(getApplication())
                 _phase.value = SessionPhase.Idle
@@ -252,7 +258,7 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
         if (_phase.value != SessionPhase.Recording) return
         viewModelScope.launch {
             _phase.value = SessionPhase.Finalizing
-            _status.value = "Finalizing…"
+            _status.value = "Saving…"
             timerJob?.cancel()
             capture.onPcmFrames = null
             withContext(Dispatchers.IO) { capture.close() }
