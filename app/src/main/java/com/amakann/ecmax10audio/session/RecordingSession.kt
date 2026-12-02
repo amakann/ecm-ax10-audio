@@ -62,7 +62,15 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
     private val store = RecordingStore(app)
 
     private val _phase = MutableStateFlow(SessionPhase.Idle)
-    private val _params = MutableStateFlow(RecordingParams())
+    // Fixed write recipe: WAV @ device native rate, negotiated/default bit depth.
+    private val _params = MutableStateFlow(
+        RecordingParams(
+            channelMode = ChannelMode.AMBISONIC,
+            bitDepth = BitDepthOption.DEFAULT,
+            sampleRate = SampleRateOption.DEFAULT,
+            format = OutputFormat.WAV,
+        ),
+    )
     private val _elapsedMs = MutableStateFlow(0L)
     private val _status = MutableStateFlow("Ready")
     private val _lastSaved = MutableStateFlow<String?>(null)
@@ -158,23 +166,14 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
     }
 
     fun setChannelMode(mode: ChannelMode) {
-        _params.update { p ->
-            val formats = FormatValidator.allowedFormats(mode)
-            val format = if (p.format in formats) p.format else formats.first()
-            p.copy(channelMode = mode, format = format)
+        _params.update {
+            it.copy(
+                channelMode = mode,
+                format = OutputFormat.WAV,
+                bitDepth = BitDepthOption.DEFAULT,
+                sampleRate = SampleRateOption.DEFAULT,
+            )
         }
-    }
-
-    fun setBitDepth(depth: BitDepthOption) {
-        _params.update { it.copy(bitDepth = depth) }
-    }
-
-    fun setSampleRate(rate: SampleRateOption) {
-        _params.update { it.copy(sampleRate = rate) }
-    }
-
-    fun setFormat(format: OutputFormat) {
-        _params.update { it.copy(format = format) }
     }
 
     fun probeUsb() {
