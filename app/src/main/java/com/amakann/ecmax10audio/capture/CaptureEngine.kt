@@ -43,7 +43,7 @@ class CaptureEngine(private val context: Context) {
     var onPcmFrames: ((FloatArray, Int, Int) -> Unit)? = null
 
     fun setInputTrimDb(db: Int) {
-        trimDb.set(db.coerceIn(-24, 0))
+        trimDb.set(db.coerceIn(-36, 0))
     }
 
     fun open(

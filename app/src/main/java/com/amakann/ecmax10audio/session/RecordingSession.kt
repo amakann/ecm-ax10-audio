@@ -132,19 +132,6 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
             c.phase != SessionPhase.Finalizing &&
             c.phase != SessionPhase.Armed
 
-        val hint = when {
-            c.usb == null -> "Plug in ECM-AX10 over USB-C / OTG"
-            c.usb?.hasPermission == false -> "Tap Grant USB to allow access"
-            c.params.channelMode == ChannelMode.AMBISONIC ->
-                "SPATIAL switch · exclusive USB AmbiX (W Y Z X). Close Camera/SAV Tool. " +
-                    "Loud? Use mic ATT 0/10/20 dB first — digital trim cannot undo ADC clip."
-            c.params.channelMode == ChannelMode.BINAURAL ->
-                "Set mic switch to SPATIAL for binaural. Loud sources: hardware ATT first."
-            c.params.channelMode == ChannelMode.STEREO ->
-                "Set mic switch to STEREO. Loud sources: hardware ATT first."
-            else -> null
-        }
-
         RecorderUiState(
             phase = c.phase,
             params = c.params,
@@ -158,7 +145,7 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
             negotiatedLabel = m.negotiated,
             aacSupported = aacSupported,
             opusSupported = opusSupported,
-            hint = hint,
+            hint = null,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, RecorderUiState())
 
@@ -248,7 +235,7 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Digital attenuator only (0…−24 dB). Same gain on all channels — AmbiX-safe. */
+    /** Digital attenuator only (0…−36 dB). Same gain on all channels — AmbiX-safe. */
     fun setInputTrim(trim: InputTrimOption) {
         _params.update { it.copy(inputTrim = trim) }
         capture.setInputTrimDb(trim.db)
@@ -284,19 +271,20 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
                     "${fmt.sampleRateHz / 1000} kHz · ${fmt.channelCount} ch · ${fmt.encodingLabel}"
 
                 val temp = store.createTempFile(params.channelMode, params.format)
+                // File format is always IEEE float32 WAV for DEFAULT/BIT_32 (Ambisonic path).
+                // USB wire format may be PCM24/float32; native decode → float, then WavWriter
+                // writes WAVE_FORMAT_EXTENSIBLE + KSDATAFORMAT_SUBTYPE_IEEE_FLOAT.
+                val wavBitDepth = when (params.bitDepth) {
+                    BitDepthOption.BIT_16, BitDepthOption.BIT_24 -> params.bitDepth
+                    else -> BitDepthOption.BIT_32
+                }
                 val encoder = EncoderFactory.create(
                     format = params.format,
                     file = temp,
                     sampleRateHz = fmt.sampleRateHz,
                     channelCount = fmt.channelCount,
                     channelMode = params.channelMode,
-                    bitDepth = if (params.bitDepth == BitDepthOption.DEFAULT &&
-                        fmt.encodingLabel.contains("float", ignoreCase = true)
-                    ) {
-                        BitDepthOption.BIT_32
-                    } else {
-                        params.bitDepth
-                    },
+                    bitDepth = wavBitDepth,
                 )
                 encoderRef.set(encoder)
 

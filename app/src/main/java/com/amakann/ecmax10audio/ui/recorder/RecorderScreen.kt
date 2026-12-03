@@ -160,12 +160,6 @@ fun RecorderContent(
                 )
             }
         }
-        Text(
-            text = "Digital attenuator only (never boosts). Prefer mic ATT pad 0 / 10 / 20 dB " +
-                "for loud sources — clipped ADC samples cannot be repaired in software.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
 
         state.lastSavedPath?.let { path ->
             InfoRow(
@@ -187,15 +181,6 @@ private fun StatusHeader(
     val connected = usb != null
     val permitted = usb?.hasPermission == true
     val peak = state.levels.maxOrNull() ?: -60f
-    val capturePath = when (state.params.channelMode) {
-        ChannelMode.AMBISONIC -> "UAC2 exclusive · 4ch AmbiX"
-        else -> "HAL AudioRecord · ${state.params.channelMode.channelCount}ch"
-    }
-    val hwSwitch = when (state.params.channelMode) {
-        ChannelMode.AMBISONIC, ChannelMode.BINAURAL -> "Set hardware switch → SPATIAL"
-        ChannelMode.STEREO -> "Set hardware switch → STEREO"
-        ChannelMode.MONO -> "Derived mono from capture"
-    }
     val shape = RoundedCornerShape(16.dp)
 
     Column(
@@ -264,40 +249,27 @@ private fun StatusHeader(
                     text = when {
                         usb == null -> "Plug USB-C / OTG"
                         !permitted -> "USB permission required"
-                        else -> "VID:PID %04X:%04X · max %dch · %s"
-                            .format(
-                                usb.vendorId,
-                                usb.productId,
-                                usb.maxChannelsHint,
-                                if (usb.isEcmAx10) "AX10 profile" else "USB audio",
-                            )
+                        else -> "Connected"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
                 )
             }
         }
 
-        // Dense facts grid
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            InfoRow("Mode", shortChannelLabel(state.params.channelMode))
-            InfoRow("Capture", capturePath)
             InfoRow(
-                "Write",
-                "WAV · ${EcmAx10Profile.NATIVE_SAMPLE_RATE_HZ / 1000} kHz · 32-float default",
+                "File",
+                "WAV · ${EcmAx10Profile.NATIVE_SAMPLE_RATE_HZ / 1000} kHz · 32-bit float",
             )
             InfoRow(
                 "Stream",
-                state.negotiatedLabel ?: "Idle — tap Record to negotiate",
+                state.negotiatedLabel ?: "Waiting…",
             )
-            InfoRow("Trim", state.params.inputTrim.label)
             InfoRow(
                 "Peak",
                 if (peak <= -59.5f) "— dBFS" else String.format(Locale.US, "%.1f dBFS", peak),
             )
-            InfoRow("Switch", hwSwitch)
-            state.hint?.let { InfoRow("Tip", it) }
         }
 
         if (usb != null && !permitted) {

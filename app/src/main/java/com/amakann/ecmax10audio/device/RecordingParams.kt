@@ -34,6 +34,8 @@ enum class InputTrimOption(val label: String, val db: Int) {
     MINUS_12("−12 dB", -12),
     MINUS_18("−18 dB", -18),
     MINUS_24("−24 dB", -24),
+    MINUS_30("−30 dB", -30),
+    MINUS_36("−36 dB", -36),
     ;
 
     val linearGain: Float
