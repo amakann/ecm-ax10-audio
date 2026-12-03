@@ -27,11 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,15 +41,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amakann.ecmax10audio.BuildConfig
 import com.amakann.ecmax10audio.device.ChannelMode
 import com.amakann.ecmax10audio.device.EcmAx10Profile
-import com.amakann.ecmax10audio.device.InputTrimOption
 import com.amakann.ecmax10audio.session.RecorderUiState
 import com.amakann.ecmax10audio.session.RecordingSession
 import com.amakann.ecmax10audio.session.SessionPhase
@@ -65,7 +65,7 @@ fun RecorderScreen(session: RecordingSession) {
         state = state,
         onRequestUsb = session::requestUsbPermission,
         onChannel = session::setChannelMode,
-        onInputTrim = session::setInputTrim,
+        onInputTrimDb = session::setInputTrimDb,
         onRecord = session::startRecording,
         onStop = session::stopRecording,
     )
@@ -77,7 +77,7 @@ fun RecorderContent(
     state: RecorderUiState,
     onRequestUsb: () -> Unit,
     onChannel: (ChannelMode) -> Unit,
-    onInputTrim: (InputTrimOption) -> Unit,
+    onInputTrimDb: (Float) -> Unit,
     onRecord: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -105,6 +105,11 @@ fun RecorderContent(
         LevelMeters(
             levelsDb = state.levels,
             channelMode = state.params.channelMode,
+        )
+
+        InputTrimSlider(
+            trimDb = state.params.inputTrimDb,
+            onTrimDb = onInputTrimDb,
         )
 
         Column(
@@ -151,16 +156,6 @@ fun RecorderContent(
             }
         }
 
-        SettingsBlock(title = "INPUT TRIM") {
-            InputTrimOption.entries.forEach { trim ->
-                ChoiceChip(
-                    label = trim.label,
-                    selected = state.params.inputTrim == trim,
-                    onClick = { onInputTrim(trim) },
-                )
-            }
-        }
-
         state.lastSavedPath?.let { path ->
             InfoRow(
                 label = "Last file",
@@ -178,8 +173,7 @@ private fun StatusHeader(
     onRequestUsb: () -> Unit,
 ) {
     val usb = state.usb
-    val connected = usb != null
-    val permitted = usb?.hasPermission == true
+    val connected = usb != null && usb.hasPermission
     val peak = state.levels.maxOrNull() ?: -60f
     val shape = RoundedCornerShape(16.dp)
 
@@ -193,68 +187,23 @@ private fun StatusHeader(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                recordingColor(state) -> ClipRed
-                                connected && permitted -> SignalTeal
-                                connected -> MaterialTheme.colorScheme.primary
-                                else -> ClipRed
-                            },
-                        ),
-                )
-                Text(
-                    text = when {
-                        state.phase == SessionPhase.Recording -> "RECORDING"
-                        state.phase == SessionPhase.Finalizing -> "SAVING"
-                        state.phase == SessionPhase.Monitoring -> "MONITOR"
-                        connected && permitted -> "LIVE"
-                        connected -> "USB LOCKED"
-                        else -> "NO DEVICE"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            Text(
-                text = "v${BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontFamily = FontFamily.Monospace,
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(if (connected) SignalTeal else ClipRed),
             )
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Usb, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = usb?.displayName ?: "ECM-AX10 not connected",
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = when {
-                        usb == null -> "Plug USB-C / OTG"
-                        !permitted -> "USB permission required"
-                        else -> "Connected"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = usb?.displayName ?: "ECM-AX10 not connected",
+                style = MaterialTheme.typography.titleLarge,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -272,8 +221,64 @@ private fun StatusHeader(
             )
         }
 
-        if (usb != null && !permitted) {
+        if (usb != null && !usb.hasPermission) {
             Button(onClick = onRequestUsb) { Text("Grant USB") }
+        }
+    }
+}
+
+@Composable
+private fun InputTrimSlider(
+    trimDb: Float,
+    onTrimDb: (Float) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "INPUT TRIM",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = formatTrimDb(trimDb),
+                style = MaterialTheme.typography.labelLarge,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        // Left = unity (0 dB), right = max cut (−36 dB)
+        Slider(
+            value = -trimDb,
+            onValueChange = { onTrimDb(-it) },
+            valueRange = 0f..36f,
+            modifier = Modifier.fillMaxWidth(),
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+            ),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "0 dB",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "−36 dB",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -418,15 +423,19 @@ private fun ChoiceChip(
     }
 }
 
-private fun recordingColor(state: RecorderUiState): Boolean =
-    state.phase == SessionPhase.Recording
-
 private fun shortChannelLabel(mode: ChannelMode): String = when (mode) {
     ChannelMode.AMBISONIC -> "Ambisonic"
     ChannelMode.BINAURAL -> "Binaural"
     ChannelMode.STEREO -> "Stereo"
     ChannelMode.MONO -> "Mono"
 }
+
+private fun formatTrimDb(db: Float): String =
+    if (db >= -0.05f) {
+        "0 dB"
+    } else {
+        String.format(Locale.US, "%.0f dB", db)
+    }
 
 private fun formatElapsed(ms: Long): String {
     val h = TimeUnit.MILLISECONDS.toHours(ms)

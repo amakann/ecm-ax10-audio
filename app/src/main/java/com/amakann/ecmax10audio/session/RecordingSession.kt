@@ -10,7 +10,6 @@ import com.amakann.ecmax10audio.device.ChannelMode
 import com.amakann.ecmax10audio.device.ConnectedUsbAudioDevice
 import com.amakann.ecmax10audio.device.EcmAx10Profile
 import com.amakann.ecmax10audio.device.FormatValidator
-import com.amakann.ecmax10audio.device.InputTrimOption
 import com.amakann.ecmax10audio.device.OutputFormat
 import com.amakann.ecmax10audio.device.RecordingParams
 import com.amakann.ecmax10audio.device.SampleRateOption
@@ -173,8 +172,8 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
                 }
         }
         viewModelScope.launch {
-            _params.map { it.inputTrim }.distinctUntilChanged().collect { trim ->
-                capture.setInputTrimDb(trim.db)
+            _params.map { it.inputTrimDb }.distinctUntilChanged().collect { db ->
+                capture.setInputTrimDb(db)
             }
         }
     }
@@ -236,9 +235,10 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
     }
 
     /** Digital attenuator only (0…−36 dB). Same gain on all channels — AmbiX-safe. */
-    fun setInputTrim(trim: InputTrimOption) {
-        _params.update { it.copy(inputTrim = trim) }
-        capture.setInputTrimDb(trim.db)
+    fun setInputTrimDb(db: Float) {
+        val clamped = db.coerceIn(-36f, 0f)
+        _params.update { it.copy(inputTrimDb = clamped) }
+        capture.setInputTrimDb(clamped)
     }
 
     fun startRecording() {

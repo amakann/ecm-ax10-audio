@@ -27,28 +27,16 @@ enum class OutputFormat(val label: String, val extension: String, val isLossy: B
     // MP3 omitted: Android has no stock MP3 encoder.
 }
 
-/** Digital input trim steps (dB). 0 = unity; negative only — never boost. */
-enum class InputTrimOption(val label: String, val db: Int) {
-    UNITY("0 dB", 0),
-    MINUS_6("−6 dB", -6),
-    MINUS_12("−12 dB", -12),
-    MINUS_18("−18 dB", -18),
-    MINUS_24("−24 dB", -24),
-    MINUS_30("−30 dB", -30),
-    MINUS_36("−36 dB", -36),
-    ;
-
-    val linearGain: Float
-        get() = if (db == 0) 1f else Math.pow(10.0, db / 20.0).toFloat()
-}
-
 data class RecordingParams(
     val channelMode: ChannelMode = ChannelMode.AMBISONIC,
     val bitDepth: BitDepthOption = BitDepthOption.DEFAULT,
     val sampleRate: SampleRateOption = SampleRateOption.DEFAULT,
     val format: OutputFormat = OutputFormat.WAV,
-    /** Post-capture digital attenuator; same gain on all channels (AmbiX-safe). */
-    val inputTrim: InputTrimOption = InputTrimOption.UNITY,
+    /**
+     * Post-capture digital attenuator in dB (0…−36). Same gain on all channels (AmbiX-safe).
+     * Never positive — attenuate only.
+     */
+    val inputTrimDb: Float = 0f,
 )
 
 data class NegotiatedFormat(

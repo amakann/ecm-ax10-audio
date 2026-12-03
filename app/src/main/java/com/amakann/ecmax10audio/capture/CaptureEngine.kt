@@ -8,7 +8,6 @@ import com.amakann.ecmax10audio.device.ChannelMode
 import com.amakann.ecmax10audio.device.ConnectedUsbAudioDevice
 import com.amakann.ecmax10audio.device.NegotiatedFormat
 import com.amakann.ecmax10audio.device.RecordingParams
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.pow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,8 +28,9 @@ class CaptureEngine(private val context: Context) {
     private var captureJob: Job? = null
     private var openParams: RecordingParams? = null
 
-    /** Digital trim in dB (≤ 0). Applied equally to all channels after capture. */
-    private val trimDb = AtomicInteger(0)
+    /** Linear gain from digital trim (≤ 1). Applied equally to all channels after capture. */
+    @Volatile
+    private var trimGain: Float = 1f
 
     private val _levels = MutableStateFlow(FloatArray(4) { -60f })
     val levels: StateFlow<FloatArray> = _levels.asStateFlow()
@@ -42,8 +42,13 @@ class CaptureEngine(private val context: Context) {
 
     var onPcmFrames: ((FloatArray, Int, Int) -> Unit)? = null
 
-    fun setInputTrimDb(db: Int) {
-        trimDb.set(db.coerceIn(-36, 0))
+    fun setInputTrimDb(db: Float) {
+        val clamped = db.coerceIn(-36f, 0f)
+        trimGain = if (clamped >= -0.05f) {
+            1f
+        } else {
+            10.0.pow(clamped / 20.0).toFloat()
+        }
     }
 
     fun open(
@@ -76,7 +81,7 @@ class CaptureEngine(private val context: Context) {
 
         source = live
         openParams = params
-        setInputTrimDb(params.inputTrim.db)
+        setInputTrimDb(params.inputTrimDb)
         meter = MeterAnalyzer(fmt.channelCount)
         _negotiated.value = fmt
         startPump(scope, fmt.channelCount)
@@ -99,9 +104,8 @@ class CaptureEngine(private val context: Context) {
                     continue
                 }
                 val samples = frames * channelCount
-                val db = trimDb.get()
-                if (db != 0) {
-                    val g = 10.0.pow(db / 20.0).toFloat()
+                val g = trimGain
+                if (g < 0.999f) {
                     for (i in 0 until samples) {
                         buf[i] *= g
                     }
