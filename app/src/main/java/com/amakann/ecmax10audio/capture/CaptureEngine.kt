@@ -8,6 +8,8 @@ import com.amakann.ecmax10audio.device.ChannelMode
 import com.amakann.ecmax10audio.device.ConnectedUsbAudioDevice
 import com.amakann.ecmax10audio.device.NegotiatedFormat
 import com.amakann.ecmax10audio.device.RecordingParams
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.pow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +29,9 @@ class CaptureEngine(private val context: Context) {
     private var captureJob: Job? = null
     private var openParams: RecordingParams? = null
 
+    /** Digital trim in dB (≤ 0). Applied equally to all channels after capture. */
+    private val trimDb = AtomicInteger(0)
+
     private val _levels = MutableStateFlow(FloatArray(4) { -60f })
     val levels: StateFlow<FloatArray> = _levels.asStateFlow()
 
@@ -36,6 +41,10 @@ class CaptureEngine(private val context: Context) {
     val isOpen: Boolean get() = source != null
 
     var onPcmFrames: ((FloatArray, Int, Int) -> Unit)? = null
+
+    fun setInputTrimDb(db: Int) {
+        trimDb.set(db.coerceIn(-24, 0))
+    }
 
     fun open(
         params: RecordingParams,
@@ -67,6 +76,7 @@ class CaptureEngine(private val context: Context) {
 
         source = live
         openParams = params
+        setInputTrimDb(params.inputTrim.db)
         meter = MeterAnalyzer(fmt.channelCount)
         _negotiated.value = fmt
         startPump(scope, fmt.channelCount)
@@ -88,13 +98,21 @@ class CaptureEngine(private val context: Context) {
                     kotlinx.coroutines.delay(2)
                     continue
                 }
+                val samples = frames * channelCount
+                val db = trimDb.get()
+                if (db != 0) {
+                    val g = 10.0.pow(db / 20.0).toFloat()
+                    for (i in 0 until samples) {
+                        buf[i] *= g
+                    }
+                }
                 m?.processInterleavedFloat(buf, frames)
                 m?.peakDb()?.let { peaks ->
                     val out = FloatArray(4) { -60f }
                     for (i in peaks.indices) out[i] = peaks[i]
                     _levels.value = out
                 }
-                onPcmFrames?.invoke(buf.copyOf(frames * channelCount), frames, channelCount)
+                onPcmFrames?.invoke(buf.copyOf(samples), frames, channelCount)
             }
         }
     }

@@ -10,6 +10,7 @@ import com.amakann.ecmax10audio.device.ChannelMode
 import com.amakann.ecmax10audio.device.ConnectedUsbAudioDevice
 import com.amakann.ecmax10audio.device.EcmAx10Profile
 import com.amakann.ecmax10audio.device.FormatValidator
+import com.amakann.ecmax10audio.device.InputTrimOption
 import com.amakann.ecmax10audio.device.OutputFormat
 import com.amakann.ecmax10audio.device.RecordingParams
 import com.amakann.ecmax10audio.device.SampleRateOption
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -134,11 +136,12 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
             c.usb == null -> "Plug in ECM-AX10 over USB-C / OTG"
             c.usb?.hasPermission == false -> "Tap Grant USB to allow access"
             c.params.channelMode == ChannelMode.AMBISONIC ->
-                "SPATIAL switch · exclusive USB AmbiX (W Y Z X). Close Camera/SAV Tool."
+                "SPATIAL switch · exclusive USB AmbiX (W Y Z X). Close Camera/SAV Tool. " +
+                    "Loud? Use mic ATT 0/10/20 dB first — digital trim cannot undo ADC clip."
             c.params.channelMode == ChannelMode.BINAURAL ->
-                "Set mic switch to SPATIAL for binaural"
+                "Set mic switch to SPATIAL for binaural. Loud sources: hardware ATT first."
             c.params.channelMode == ChannelMode.STEREO ->
-                "Set mic switch to STEREO"
+                "Set mic switch to STEREO. Loud sources: hardware ATT first."
             else -> null
         }
 
@@ -161,21 +164,31 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
 
     init {
         usbMonitor.start()
-        // Live meters whenever USB is ready and we're not recording
+        // Live meters whenever USB is ready and we're not recording.
+        // Key only on channelMode so input trim never reopens the UAC stream.
         monitorJob = viewModelScope.launch {
-            combine(usbMonitor.device, _params, _phase) { usb, params, phase ->
-                Triple(usb, params, phase)
+            combine(
+                usbMonitor.device,
+                _params.map { it.channelMode }.distinctUntilChanged(),
+                _phase,
+            ) { usb, mode, phase ->
+                Triple(usb, mode, phase)
             }
                 .distinctUntilChanged()
-                .collect { (usb, params, phase) ->
+                .collect { (usb, _, phase) ->
                     if (phase == SessionPhase.Recording ||
                         phase == SessionPhase.Armed ||
                         phase == SessionPhase.Finalizing
                     ) {
                         return@collect
                     }
-                    ensureMonitoring(usb, params)
+                    ensureMonitoring(usb, _params.value)
                 }
+        }
+        viewModelScope.launch {
+            _params.map { it.inputTrim }.distinctUntilChanged().collect { trim ->
+                capture.setInputTrimDb(trim.db)
+            }
         }
     }
 
@@ -233,6 +246,12 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+    }
+
+    /** Digital attenuator only (0…−24 dB). Same gain on all channels — AmbiX-safe. */
+    fun setInputTrim(trim: InputTrimOption) {
+        _params.update { it.copy(inputTrim = trim) }
+        capture.setInputTrimDb(trim.db)
     }
 
     fun startRecording() {

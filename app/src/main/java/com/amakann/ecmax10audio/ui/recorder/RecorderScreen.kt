@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amakann.ecmax10audio.BuildConfig
 import com.amakann.ecmax10audio.device.ChannelMode
 import com.amakann.ecmax10audio.device.EcmAx10Profile
+import com.amakann.ecmax10audio.device.InputTrimOption
 import com.amakann.ecmax10audio.session.RecorderUiState
 import com.amakann.ecmax10audio.session.RecordingSession
 import com.amakann.ecmax10audio.session.SessionPhase
@@ -64,6 +65,7 @@ fun RecorderScreen(session: RecordingSession) {
         state = state,
         onRequestUsb = session::requestUsbPermission,
         onChannel = session::setChannelMode,
+        onInputTrim = session::setInputTrim,
         onRecord = session::startRecording,
         onStop = session::stopRecording,
     )
@@ -75,6 +77,7 @@ fun RecorderContent(
     state: RecorderUiState,
     onRequestUsb: () -> Unit,
     onChannel: (ChannelMode) -> Unit,
+    onInputTrim: (InputTrimOption) -> Unit,
     onRecord: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -147,6 +150,22 @@ fun RecorderContent(
                 )
             }
         }
+
+        SettingsBlock(title = "INPUT TRIM") {
+            InputTrimOption.entries.forEach { trim ->
+                ChoiceChip(
+                    label = trim.label,
+                    selected = state.params.inputTrim == trim,
+                    onClick = { onInputTrim(trim) },
+                )
+            }
+        }
+        Text(
+            text = "Digital attenuator only (never boosts). Prefer mic ATT pad 0 / 10 / 20 dB " +
+                "for loud sources — clipped ADC samples cannot be repaired in software.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         state.lastSavedPath?.let { path ->
             InfoRow(
@@ -272,6 +291,7 @@ private fun StatusHeader(
                 "Stream",
                 state.negotiatedLabel ?: "Idle — tap Record to negotiate",
             )
+            InfoRow("Trim", state.params.inputTrim.label)
             InfoRow(
                 "Peak",
                 if (peak <= -59.5f) "— dBFS" else String.format(Locale.US, "%.1f dBFS", peak),
