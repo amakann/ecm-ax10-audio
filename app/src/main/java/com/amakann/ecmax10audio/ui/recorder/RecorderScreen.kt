@@ -1,7 +1,11 @@
 package com.amakann.ecmax10audio.ui.recorder
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -53,8 +58,12 @@ import com.amakann.ecmax10audio.session.RecorderUiState
 import com.amakann.ecmax10audio.session.RecordingSession
 import com.amakann.ecmax10audio.session.SessionPhase
 import com.amakann.ecmax10audio.ui.components.LevelMeters
+import com.amakann.ecmax10audio.ui.theme.AmberSignal
 import com.amakann.ecmax10audio.ui.theme.ClipRed
+import com.amakann.ecmax10audio.ui.theme.MistBlue
 import com.amakann.ecmax10audio.ui.theme.SignalTeal
+import com.amakann.ecmax10audio.ui.theme.StageBlack
+import com.amakann.ecmax10audio.ui.theme.StagePanel
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -65,7 +74,7 @@ fun RecorderScreen(session: RecordingSession) {
         state = state,
         onRequestUsb = session::requestUsbPermission,
         onChannel = session::setChannelMode,
-        onInputTrimDb = session::setInputTrimDb,
+        onInputGainDb = session::setInputTrimDb,
         onRecord = session::startRecording,
         onStop = session::stopRecording,
     )
@@ -77,93 +86,117 @@ fun RecorderContent(
     state: RecorderUiState,
     onRequestUsb: () -> Unit,
     onChannel: (ChannelMode) -> Unit,
-    onInputTrimDb: (Float) -> Unit,
+    onInputGainDb: (Float) -> Unit,
     onRecord: () -> Unit,
     onStop: () -> Unit,
 ) {
     val recording = state.phase == SessionPhase.Recording
-    val bg = Brush.verticalGradient(
-        listOf(
-            MaterialTheme.colorScheme.background,
-            MaterialTheme.colorScheme.surface,
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+    val atmosphere = Brush.verticalGradient(
+        colors = listOf(
+            MistBlue.copy(alpha = 0.55f),
+            StageBlack,
+            StagePanel.copy(alpha = 0.9f),
+            StageBlack,
         ),
     )
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(bg)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .background(StageBlack)
+            .background(atmosphere),
     ) {
-        StatusHeader(state, onRequestUsb)
-
-        LevelMeters(
-            levelsDb = state.levels,
-            channelMode = state.params.channelMode,
-        )
-
-        InputTrimSlider(
-            trimDb = state.params.inputTrimDb,
-            onTrimDb = onInputTrimDb,
+        // Soft radial wash behind meters / transport
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(420.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            AmberSignal.copy(alpha = 0.10f),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
         )
 
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                text = formatElapsed(state.elapsedMs),
-                style = MaterialTheme.typography.headlineMedium,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Medium,
+            StatusHeader(state, onRequestUsb)
+
+            LevelMeters(
+                levelsDb = state.levels,
+                channelMode = state.params.channelMode,
             )
-            RecordButton(
-                recording = recording,
-                enabled = recording || state.canRecord,
-                onClick = if (recording) onStop else onRecord,
+
+            InputGainSlider(
+                gainDb = state.params.inputTrimDb,
+                onGainDb = onInputGainDb,
             )
-            Text(
-                text = state.statusMessage,
-                style = MaterialTheme.typography.labelLarge,
-                color = when {
-                    recording -> ClipRed
-                    state.validationMessage != null -> MaterialTheme.colorScheme.error
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-            state.validationMessage?.let {
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
                 Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
+                    text = formatElapsed(state.elapsedMs),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                RecordButton(
+                    recording = recording,
+                    enabled = recording || state.canRecord,
+                    onClick = if (recording) onStop else onRecord,
+                )
+                Text(
+                    text = state.statusMessage.uppercase(Locale.US),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = when {
+                        recording -> ClipRed
+                        state.validationMessage != null -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+                state.validationMessage?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+
+            SettingsBlock(title = "CHANNEL") {
+                ChannelMode.entries.forEach { mode ->
+                    ChoiceChip(
+                        label = shortChannelLabel(mode),
+                        selected = state.params.channelMode == mode,
+                        onClick = { onChannel(mode) },
+                    )
+                }
+            }
+
+            state.lastSavedPath?.let { path ->
+                InfoRow(
+                    label = "Last",
+                    value = path.substringAfterLast('/').ifEmpty { path },
                 )
             }
-        }
 
-        SettingsBlock(title = "CHANNEL") {
-            ChannelMode.entries.forEach { mode ->
-                ChoiceChip(
-                    label = shortChannelLabel(mode),
-                    selected = state.params.channelMode == mode,
-                    onClick = { onChannel(mode) },
-                )
-            }
+            Spacer(Modifier.height(10.dp))
         }
-
-        state.lastSavedPath?.let { path ->
-            InfoRow(
-                label = "Last file",
-                value = path.substringAfterLast('/').ifEmpty { path },
-            )
-        }
-
-        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -175,25 +208,43 @@ private fun StatusHeader(
     val usb = state.usb
     val connected = usb != null && usb.hasPermission
     val peak = state.levels.maxOrNull() ?: -60f
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(22.dp)
+    val pulse = rememberInfiniteTransition(label = "linkPulse")
+    val glow by pulse.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "glow",
+    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), shape)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+                    ),
+                ),
+            )
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), shape)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(10.dp)
+                    .size(11.dp)
                     .clip(CircleShape)
+                    .alpha(if (connected) glow else 1f)
                     .background(if (connected) SignalTeal else ClipRed),
             )
             Text(
@@ -206,7 +257,7 @@ private fun StatusHeader(
             )
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             InfoRow(
                 "File",
                 "WAV · ${EcmAx10Profile.NATIVE_SAMPLE_RATE_HZ / 1000} kHz · 32-bit float",
@@ -222,19 +273,34 @@ private fun StatusHeader(
         }
 
         if (usb != null && !usb.hasPermission) {
-            Button(onClick = onRequestUsb) { Text("Grant USB") }
+            Button(
+                onClick = onRequestUsb,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AmberSignal,
+                    contentColor = StageBlack,
+                ),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text("Grant USB", style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
 
 @Composable
-private fun InputTrimSlider(
-    trimDb: Float,
-    onTrimDb: (Float) -> Unit,
+private fun InputGainSlider(
+    gainDb: Float,
+    onGainDb: (Float) -> Unit,
 ) {
+    val shape = RoundedCornerShape(18.dp)
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), shape)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -242,27 +308,27 @@ private fun InputTrimSlider(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "INPUT TRIM",
+                text = "INPUT GAIN",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = formatTrimDb(trimDb),
+                text = formatGainDb(gainDb),
                 style = MaterialTheme.typography.labelLarge,
                 fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = AmberSignal,
             )
         }
-        // Left = unity (0 dB), right = max cut (−36 dB)
+        // Left = −36 dB, right = 0 dB
         Slider(
-            value = -trimDb,
-            onValueChange = { onTrimDb(-it) },
-            valueRange = 0f..36f,
+            value = gainDb,
+            onValueChange = onGainDb,
+            valueRange = -36f..0f,
             modifier = Modifier.fillMaxWidth(),
             colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                thumbColor = AmberSignal,
+                activeTrackColor = AmberSignal,
+                inactiveTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
             ),
         )
         Row(
@@ -270,12 +336,12 @@ private fun InputTrimSlider(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "0 dB",
+                text = "−36 dB",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "−36 dB",
+                text = "0 dB",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -293,11 +359,12 @@ private fun InfoRow(label: String, value: String) {
             text = label.uppercase(Locale.US),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(72.dp),
+            modifier = Modifier.width(64.dp),
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
+            fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
@@ -311,22 +378,32 @@ private fun RecordButton(
     onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (recording) 1.04f else 1f,
-        animationSpec = tween(180),
+        targetValue = if (recording) 1.05f else 1f,
+        animationSpec = tween(200),
         label = "recScale",
+    )
+    val pulse = rememberInfiniteTransition(label = "recPulse")
+    val pulseAlpha by pulse.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(700),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "recAlpha",
     )
     val container by animateColorAsState(
         targetValue = when {
             recording -> ClipRed
-            enabled -> MaterialTheme.colorScheme.primary
+            enabled -> AmberSignal
             else -> MaterialTheme.colorScheme.surfaceVariant
         },
         label = "recColor",
     )
-    val content = if (recording || enabled) {
-        MaterialTheme.colorScheme.onPrimary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+    val content = when {
+        recording -> Color.White
+        enabled -> StageBlack
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Button(
@@ -334,9 +411,10 @@ private fun RecordButton(
         enabled = enabled,
         modifier = Modifier
             .scale(scale)
-            .height(56.dp)
-            .fillMaxWidth(0.75f),
-        shape = RoundedCornerShape(28.dp),
+            .height(58.dp)
+            .fillMaxWidth(0.78f)
+            .alpha(if (recording) pulseAlpha.coerceAtLeast(0.85f) else 1f),
+        shape = RoundedCornerShape(18.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = container,
             contentColor = content,
@@ -348,16 +426,16 @@ private fun RecordButton(
         if (recording) {
             Icon(Icons.Default.Stop, contentDescription = null)
             Spacer(Modifier.size(8.dp))
-            Text("Stop", style = MaterialTheme.typography.titleLarge)
+            Text("STOP", style = MaterialTheme.typography.titleLarge)
         } else {
             Box(
                 modifier = Modifier
-                    .size(14.dp)
+                    .size(12.dp)
                     .clip(CircleShape)
                     .background(if (enabled) ClipRed else MaterialTheme.colorScheme.onSurfaceVariant),
             )
             Spacer(Modifier.size(10.dp))
-            Text("Record", style = MaterialTheme.typography.titleLarge)
+            Text("RECORD", style = MaterialTheme.typography.titleLarge)
         }
     }
 }
@@ -365,7 +443,7 @@ private fun RecordButton(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsBlock(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
@@ -388,37 +466,29 @@ private fun ChoiceChip(
 ) {
     val bg by animateColorAsState(
         targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+            AmberSignal.copy(alpha = 0.22f)
         } else {
-            MaterialTheme.colorScheme.surface
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
         },
         label = "chipBg",
     )
     val border by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-        },
+        targetValue = if (selected) AmberSignal else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
         label = "chipBorder",
     )
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = Modifier
             .clip(shape)
             .background(bg)
             .border(1.5.dp, border, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
+            color = if (selected) AmberSignal else MaterialTheme.colorScheme.onSurface,
         )
     }
 }
@@ -430,7 +500,7 @@ private fun shortChannelLabel(mode: ChannelMode): String = when (mode) {
     ChannelMode.MONO -> "Mono"
 }
 
-private fun formatTrimDb(db: Float): String =
+private fun formatGainDb(db: Float): String =
     if (db >= -0.05f) {
         "0 dB"
     } else {

@@ -1,10 +1,8 @@
 package com.amakann.ecmax10audio.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -12,43 +10,31 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Night-field recorder: graphite stage + signal teal (no purple Material defaults).
-val SignalTeal = Color(0xFF2DD4BF)
-val SignalTealDeep = Color(0xFF0F766E)
-val StageBlack = Color(0xFF0B0D10)
-val StageElevated = Color(0xFF151A21)
-val StageLine = Color(0xFF2A3340)
-val SoftPaper = Color(0xFFE7EEF4)
-val SoftMuted = Color(0xFF9AA8B5)
-val ClipRed = Color(0xFFE5484D)
+// Field deck: ink stage + amber signal (no purple / cream-serif / newspaper defaults).
+val SignalTeal = Color(0xFF5EEAD4)
+val SignalTealDeep = Color(0xFF0D9488)
+val AmberSignal = Color(0xFFE8A04A)
+val AmberHot = Color(0xFFF59E0B)
+val StageBlack = Color(0xFF07090D)
+val StageElevated = Color(0xFF12161E)
+val StagePanel = Color(0xFF181E28)
+val StageLine = Color(0xFF2C3645)
+val SoftPaper = Color(0xFFF3EFE6)
+val SoftMuted = Color(0xFF8B97A8)
+val ClipRed = Color(0xFFFF5A5F)
+val MistBlue = Color(0xFF1A2740)
 
-private val LightColors = lightColorScheme(
-    primary = SignalTealDeep,
-    onPrimary = Color.White,
-    secondary = StageBlack,
-    onSecondary = SoftPaper,
-    tertiary = SignalTealDeep,
-    background = Color(0xFFDCE6EE),
-    onBackground = StageBlack,
-    surface = Color(0xFFF2F6FA),
-    onSurface = StageBlack,
-    surfaceVariant = Color(0xFFCDD8E2),
-    onSurfaceVariant = Color(0xFF3A4654),
-    outline = Color(0xFF8A9AAB),
-    error = ClipRed,
-)
-
-private val DarkColors = darkColorScheme(
-    primary = SignalTeal,
+private val FieldColors = darkColorScheme(
+    primary = AmberSignal,
     onPrimary = StageBlack,
-    secondary = SoftPaper,
+    secondary = SignalTeal,
     onSecondary = StageBlack,
-    tertiary = SignalTeal,
+    tertiary = AmberHot,
     background = StageBlack,
     onBackground = SoftPaper,
     surface = StageElevated,
     onSurface = SoftPaper,
-    surfaceVariant = Color(0xFF1E2630),
+    surfaceVariant = StagePanel,
     onSurfaceVariant = SoftMuted,
     outline = StageLine,
     error = ClipRed,
@@ -56,29 +42,30 @@ private val DarkColors = darkColorScheme(
 
 private val AppTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.Bold,
-        fontSize = 36.sp,
-        letterSpacing = (-1).sp,
-        lineHeight = 40.sp,
+        fontSize = 40.sp,
+        letterSpacing = (-1.2).sp,
+        lineHeight = 44.sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 28.sp,
-        letterSpacing = (-0.4).sp,
+        fontSize = 34.sp,
+        letterSpacing = (-0.6).sp,
+        lineHeight = 38.sp,
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp,
-        letterSpacing = 0.1.sp,
+        letterSpacing = 0.15.sp,
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 15.sp,
-        letterSpacing = 0.4.sp,
+        letterSpacing = 0.35.sp,
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -95,24 +82,21 @@ private val AppTypography = Typography(
     labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        letterSpacing = 0.6.sp,
+        fontSize = 12.sp,
+        letterSpacing = 1.2.sp,
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        letterSpacing = 0.8.sp,
+        fontSize = 11.sp,
+        letterSpacing = 1.4.sp,
     ),
 )
 
 @Composable
-fun EcmAx10Theme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit,
-) {
+fun EcmAx10Theme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = FieldColors,
         typography = AppTypography,
         content = content,
     )

@@ -21,13 +21,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.amakann.ecmax10audio.device.ChannelMode
+import com.amakann.ecmax10audio.ui.theme.AmberHot
+import com.amakann.ecmax10audio.ui.theme.AmberSignal
 import com.amakann.ecmax10audio.ui.theme.ClipRed
-import com.amakann.ecmax10audio.ui.theme.SignalTeal
-import com.amakann.ecmax10audio.ui.theme.SignalTealDeep
+import com.amakann.ecmax10audio.ui.theme.StageBlack
 import kotlin.math.max
 
 @Composable
@@ -41,16 +41,24 @@ fun LevelMeters(
         ChannelMode.MONO -> listOf("M")
         else -> listOf("L", "R")
     }
+    val shape = RoundedCornerShape(20.dp)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(168.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .height(180.dp)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                        StageBlack.copy(alpha = 0.55f),
+                    ),
+                ),
+            )
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), shape)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         labels.forEachIndexed { i, label ->
             MeterBar(
@@ -69,8 +77,9 @@ private fun MeterBar(
     modifier: Modifier = Modifier,
 ) {
     val norm = ((levelDb + 60f) / 60f).coerceIn(0f, 1f)
-    val animated by animateFloatAsState(norm, animationSpec = tween(90), label = "meter")
+    val animated by animateFloatAsState(norm, animationSpec = tween(110), label = "meter")
     val clip = levelDb > -1f
+    val trough = RoundedCornerShape(12.dp)
 
     Column(
         modifier = modifier,
@@ -81,19 +90,21 @@ private fun MeterBar(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f)),
+                .clip(trough)
+                .background(StageBlack.copy(alpha = 0.72f))
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), trough),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(max(0.03f, animated))
+                    .fillMaxHeight(max(0.04f, animated))
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                if (clip) ClipRed else SignalTeal,
-                                SignalTealDeep,
+                                if (clip) ClipRed else AmberHot,
+                                AmberSignal.copy(alpha = 0.85f),
+                                AmberSignal.copy(alpha = 0.35f),
                             ),
                         ),
                     ),
