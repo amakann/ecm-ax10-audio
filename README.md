@@ -14,7 +14,7 @@ Bring-up target: **Samsung Galaxy S10e** (USB host / OTG) + ECM-AX10.
 | Channel picker (Ambisonic / Binaural / Stereo / Mono) | UI + validation |
 | Format picker (WAV / M4A / Opus; **no MP3**) | Working; invalid Ambisonic+lossy blocked |
 | **2ch AudioRecord → WAV / M4A / Opus** | **Working end-to-end** |
-| Ambisonic 4ch UAC2 isochronous → AmbiX WAV | **Stubbed**: descriptor probe + exclusive interface claim compile; iso IN transfer not implemented yet |
+| Ambisonic 4ch → AmbiX WAV | Tries **AudioRecord 4ch** (index mask + USB prefer). Exclusive UAC2 iso still fallback-todo if HAL is 2ch-only |
 | Level meters + record/stop + foreground service | Working |
 | MediaStore save under `Music/ECM-AX10` | Working |
 

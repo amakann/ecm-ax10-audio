@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ECM-AX10 Audio</string>
+    <string name="recording_channel_name">Recording</string>
+    <string name="recording_notification_title">Recording</string>
+    <string name="recording_notification_text">Capturing from USB microphone</string>
+</resources>

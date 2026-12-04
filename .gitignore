@@ -19,3 +19,11 @@ app/release/
 *.log
 .kotlin/
 .cxx/
+
+# libusb vendor ? keep sources, skip noise
+third_party/libusb/doc/
+third_party/libusb/examples/
+third_party/libusb/tests/
+third_party/libusb/Xcode/
+third_party/libusb/msvc/
+third_party/libusb/.git/
