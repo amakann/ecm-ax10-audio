@@ -22,9 +22,6 @@ enum class SampleRateOption(val label: String, val hz: Int?) {
 
 enum class OutputFormat(val label: String, val extension: String, val isLossy: Boolean) {
     WAV("WAV", "wav", false),
-    M4A("M4A / AAC", "m4a", true),
-    OPUS("Opus", "ogg", true),
-    // MP3 omitted: Android has no stock MP3 encoder.
 }
 
 data class RecordingParams(

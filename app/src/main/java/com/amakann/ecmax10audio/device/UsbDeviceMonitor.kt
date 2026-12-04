@@ -32,6 +32,7 @@ class UsbDeviceMonitor(private val context: Context) {
     val device: StateFlow<ConnectedUsbAudioDevice?> = _device.asStateFlow()
 
     private val permissionAction = "${context.packageName}.USB_PERMISSION"
+    private var registered = false
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
@@ -45,22 +46,31 @@ class UsbDeviceMonitor(private val context: Context) {
     }
 
     fun start() {
+        if (registered) {
+            refresh()
+            return
+        }
         val filter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
             addAction(permissionAction)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            // USB attach/detach are system broadcasts — must be EXPORTED to receive them.
+            // Permission result is delivered via our app-scoped PendingIntent.
+            context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             context.registerReceiver(receiver, filter)
         }
+        registered = true
         refresh()
     }
 
     fun stop() {
+        if (!registered) return
         runCatching { context.unregisterReceiver(receiver) }
+        registered = false
     }
 
     fun refresh() {
@@ -71,8 +81,10 @@ class UsbDeviceMonitor(private val context: Context) {
     fun requestPermission(device: UsbDevice) {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-        val pi = PendingIntent.getBroadcast(context, 0, Intent(permissionAction), flags)
-        usbManager.requestPermission(device, pi)
+        // Explicit package required so the grant result reaches our non-exported path safely.
+        val intent = Intent(permissionAction).setPackage(context.packageName)
+        val pi = PendingIntent.getBroadcast(context, 0, intent, flags)
+        runCatching { usbManager.requestPermission(device, pi) }
     }
 
     fun hasPermission(device: UsbDevice): Boolean = usbManager.hasPermission(device)
@@ -87,7 +99,6 @@ class UsbDeviceMonitor(private val context: Context) {
             productId = device.productId,
             isEcmAx10 = isAx10,
             hasPermission = usbManager.hasPermission(device),
-            // Until UAC2 descriptor parse lands, AX10 rates are known; others default to 48k list.
             supportedSampleRatesHz = if (isAx10) {
                 EcmAx10Profile.supportedSampleRatesHz
             } else {

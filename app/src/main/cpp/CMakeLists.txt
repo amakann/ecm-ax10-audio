@@ -3,7 +3,8 @@ project(ecmax10_uac2)
 
 set(LIBUSB_ROOT ${CMAKE_SOURCE_DIR}/../../../../third_party/libusb)
 
-add_library(usb1.0 SHARED
+# Static libusb → one JNI .so instead of shipping libusb1.0.so separately.
+add_library(usb1.0 STATIC
     ${LIBUSB_ROOT}/libusb/core.c
     ${LIBUSB_ROOT}/libusb/descriptor.c
     ${LIBUSB_ROOT}/libusb/hotplug.c
@@ -22,7 +23,13 @@ target_include_directories(usb1.0 PRIVATE
     ${LIBUSB_ROOT}/libusb/os
 )
 
-target_compile_options(usb1.0 PRIVATE -fvisibility=hidden -pthread)
+target_compile_options(usb1.0 PRIVATE
+    -fvisibility=hidden
+    -pthread
+    -Os
+    -ffunction-sections
+    -fdata-sections
+)
 target_link_libraries(usb1.0 log)
 
 add_library(uac2_capture SHARED
@@ -34,4 +41,6 @@ target_include_directories(uac2_capture PRIVATE
     ${LIBUSB_ROOT}/libusb
 )
 
+target_compile_options(uac2_capture PRIVATE -Os -ffunction-sections -fdata-sections)
+target_link_options(uac2_capture PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
 target_link_libraries(uac2_capture usb1.0 log android)

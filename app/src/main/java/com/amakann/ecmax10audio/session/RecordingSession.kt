@@ -53,8 +53,6 @@ data class RecorderUiState(
     val validationMessage: String? = null,
     val canRecord: Boolean = false,
     val negotiatedLabel: String? = null,
-    val aacSupported: Boolean = true,
-    val opusSupported: Boolean = true,
     val hint: String? = null,
 )
 
@@ -81,9 +79,6 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
 
     private var timerJob: Job? = null
     private var monitorJob: Job? = null
-
-    private val aacSupported = EncoderFactory.isAacAvailable()
-    private val opusSupported = EncoderFactory.isOpusAvailable()
 
     private data class Core(
         val phase: SessionPhase,
@@ -123,8 +118,6 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
             deviceConnected = c.usb != null,
             deviceRatesHz = c.usb?.supportedSampleRatesHz
                 ?: EcmAx10Profile.supportedSampleRatesHz,
-            aacSupported = aacSupported,
-            opusSupported = opusSupported,
         )
         val canRecord = validation.valid &&
             c.phase != SessionPhase.Recording &&
@@ -142,8 +135,6 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
             validationMessage = validation.message,
             canRecord = canRecord,
             negotiatedLabel = m.negotiated,
-            aacSupported = aacSupported,
-            opusSupported = opusSupported,
             hint = null,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, RecorderUiState())
@@ -151,7 +142,7 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
     init {
         usbMonitor.start()
         // Live meters whenever USB is ready and we're not recording.
-        // Key only on channelMode so input trim never reopens the UAC stream.
+        // Key only on channelMode so input gain never reopens the UAC stream.
         monitorJob = viewModelScope.launch {
             combine(
                 usbMonitor.device,
@@ -162,12 +153,18 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
             }
                 .distinctUntilChanged()
                 .collect { (usb, _, phase) ->
-                    if (phase == SessionPhase.Recording ||
+                    val recordingLike = phase == SessionPhase.Recording ||
                         phase == SessionPhase.Armed ||
                         phase == SessionPhase.Finalizing
-                    ) {
+                    if (usb == null || !usb.hasPermission) {
+                        if (recordingLike) {
+                            abortCaptureForUsbLoss(disconnected = usb == null)
+                        } else {
+                            ensureMonitoring(usb, _params.value)
+                        }
                         return@collect
                     }
+                    if (recordingLike) return@collect
                     ensureMonitoring(usb, _params.value)
                 }
         }
@@ -178,17 +175,31 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Called from MainActivity onNewIntent / cold USB attach — no Activity recreate. */
+    fun onUsbAttachIntent() {
+        usbMonitor.refresh()
+    }
+
+    private suspend fun abortCaptureForUsbLoss(disconnected: Boolean) {
+        timerJob?.cancel()
+        capture.onPcmFrames = null
+        encoderRef.getAndSet(null)?.cancel()
+        withContext(Dispatchers.IO) { runCatching { capture.close() } }
+        RecordingForegroundService.stop(getApplication())
+        _phase.value = SessionPhase.Idle
+        _negotiated.value = null
+        _status.value = if (disconnected) "USB disconnected" else "USB permission needed"
+    }
+
     private suspend fun ensureMonitoring(
         usb: ConnectedUsbAudioDevice?,
         params: RecordingParams,
     ) {
         if (usb == null || !usb.hasPermission) {
-            if (_phase.value == SessionPhase.Monitoring) {
-                withContext(Dispatchers.IO) { capture.close() }
-                _phase.value = SessionPhase.Idle
-                _negotiated.value = null
-                _status.value = if (usb == null) "No device" else "USB permission needed"
-            }
+            withContext(Dispatchers.IO) { runCatching { capture.close() } }
+            _phase.value = SessionPhase.Idle
+            _negotiated.value = null
+            _status.value = if (usb == null) "No device" else "USB permission needed"
             return
         }
         try {
@@ -249,8 +260,6 @@ class RecordingSession(app: Application) : AndroidViewModel(app) {
             deviceConnected = usb != null,
             deviceRatesHz = usb?.supportedSampleRatesHz
                 ?: EcmAx10Profile.supportedSampleRatesHz,
-            aacSupported = aacSupported,
-            opusSupported = opusSupported,
         )
         if (!validation.valid) {
             _status.value = validation.message ?: "Invalid settings"

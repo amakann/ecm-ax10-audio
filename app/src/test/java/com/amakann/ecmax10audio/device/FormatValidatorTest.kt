@@ -18,40 +18,6 @@ class FormatValidatorTest {
     }
 
     @Test
-    fun ambisonicM4aIsBlocked() {
-        val result = FormatValidator.validate(
-            RecordingParams(
-                channelMode = ChannelMode.AMBISONIC,
-                format = OutputFormat.M4A,
-            ),
-        )
-        assertFalse(result.valid)
-    }
-
-    @Test
-    fun ambisonicOpusIsBlockedInMvp() {
-        val result = FormatValidator.validate(
-            RecordingParams(
-                channelMode = ChannelMode.AMBISONIC,
-                format = OutputFormat.OPUS,
-            ),
-        )
-        assertFalse(result.valid)
-    }
-
-    @Test
-    fun stereoM4aAllowedWhenAacSupported() {
-        val result = FormatValidator.validate(
-            RecordingParams(
-                channelMode = ChannelMode.STEREO,
-                format = OutputFormat.M4A,
-            ),
-            aacSupported = true,
-        )
-        assertTrue(result.valid)
-    }
-
-    @Test
     fun unsupportedDeviceRateRejected() {
         val result = FormatValidator.validate(
             RecordingParams(sampleRate = SampleRateOption.RATE_48000),
@@ -69,7 +35,8 @@ class FormatValidatorTest {
     }
 
     @Test
-    fun ambisonicFormatsOnlyWav() {
+    fun formatsOnlyWav() {
         assertTrue(FormatValidator.allowedFormats(ChannelMode.AMBISONIC) == listOf(OutputFormat.WAV))
+        assertTrue(FormatValidator.allowedFormats(ChannelMode.STEREO) == listOf(OutputFormat.WAV))
     }
 }

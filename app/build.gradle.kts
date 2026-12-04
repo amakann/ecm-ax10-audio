@@ -13,19 +13,21 @@ android {
         applicationId = "com.amakann.ecmax10audio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.1.8"
+        versionCode = 10
+        versionName = "0.1.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         externalNativeBuild {
             cmake {
-                cppFlags += "-std=c++17"
+                cppFlags += listOf("-std=c++17", "-Os", "-ffunction-sections", "-fdata-sections")
                 arguments += listOf("-DANDROID_STL=c++_shared")
             }
         }
 
+        // Galaxy S10e and modern USB-OTG phones are arm64; drop 32-bit .so payload.
         ndk {
-            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+            abiFilters += listOf("arm64-v8a")
+            debugSymbolLevel = "NONE"
         }
     }
 
@@ -37,8 +39,12 @@ android {
     }
 
     buildTypes {
-        release {
+        debug {
             isMinifyEnabled = false
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -85,9 +91,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons)
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)

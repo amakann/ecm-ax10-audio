@@ -21,9 +21,15 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.EcmAx10Audio">
 
+        <!--
+          singleTask + onNewIntent: USB_DEVICE_ATTACHED must NOT spawn a second Activity
+          (that looks like an app kill/restart on S10e when plugging the mic).
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

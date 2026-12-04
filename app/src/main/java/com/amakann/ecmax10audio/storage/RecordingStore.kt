@@ -60,9 +60,5 @@ class RecordingStore(private val context: Context) {
         return uri
     }
 
-    fun mimeFor(format: OutputFormat): String = when (format) {
-        OutputFormat.WAV -> "audio/wav"
-        OutputFormat.M4A -> "audio/mp4"
-        OutputFormat.OPUS -> "audio/ogg"
-    }
+    fun mimeFor(format: OutputFormat): String = "audio/wav"
 }

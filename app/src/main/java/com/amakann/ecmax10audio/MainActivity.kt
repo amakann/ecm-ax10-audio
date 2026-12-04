@@ -1,7 +1,9 @@
 package com.amakann.ecmax10audio
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -30,6 +32,21 @@ class MainActivity : ComponentActivity() {
             EcmAx10Theme {
                 RecorderScreen(session)
             }
+        }
+        // Cold start via USB attach — refresh without tearing down Compose.
+        handleUsbIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Hot plug while Activity already alive — do not recreate; just refresh USB state.
+        handleUsbIntent(intent)
+    }
+
+    private fun handleUsbIntent(intent: Intent?) {
+        if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            session.onUsbAttachIntent()
         }
     }
 

@@ -29,11 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -424,7 +421,12 @@ private fun RecordButton(
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
     ) {
         if (recording) {
-            Icon(Icons.Default.Stop, contentDescription = null)
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.White),
+            )
             Spacer(Modifier.size(8.dp))
             Text("STOP", style = MaterialTheme.typography.titleLarge)
         } else {

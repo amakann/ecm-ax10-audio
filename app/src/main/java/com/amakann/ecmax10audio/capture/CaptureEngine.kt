@@ -89,9 +89,6 @@ class CaptureEngine(private val context: Context) {
         return fmt
     }
 
-    fun probeUac2(usbDevice: ConnectedUsbAudioDevice): List<UsbUac2Capture.UacAltSettingHint> =
-        UsbUac2Capture(usbManager, usbDevice.device).probeDescriptors()
-
     private fun startPump(scope: CoroutineScope, channelCount: Int) {
         captureJob = scope.launch(Dispatchers.IO) {
             val buf = FloatArray(channelCount * 1024)
